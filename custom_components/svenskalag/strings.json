@@ -120,6 +120,27 @@
       },
       "unanswered_invitations": {
         "name": "Unanswered invitations"
+      },
+      "sms_free": {
+        "name": "Free SMS left"
+      },
+      "new_applications": {
+        "name": "New applications"
+      },
+      "pending_invites": {
+        "name": "Invitations to answer"
+      },
+      "next_training_players": {
+        "name": "Players attending next training"
+      },
+      "next_training_leaders": {
+        "name": "Leaders attending next training"
+      },
+      "next_match_players": {
+        "name": "Players attending next match"
+      },
+      "next_match_leaders": {
+        "name": "Leaders attending next match"
       }
     },
     "binary_sensor": {
@@ -136,6 +157,45 @@
       "refresh_data": {
         "name": "Refresh data"
       }
+    }
+  },
+  "services": {
+    "send_sms": {
+      "name": "Send SMS",
+      "description": "Send an SMS to a team's players, leaders or guardians. Only a signed-in Home Assistant administrator can call this.",
+      "fields": {
+        "device_id": {
+          "name": "Team",
+          "description": "The Svenskalag team to send from."
+        },
+        "recipient_type": {
+          "name": "Recipients",
+          "description": "Who to send the message to."
+        },
+        "message": {
+          "name": "Message",
+          "description": "SMS text, at most 320 characters."
+        },
+        "confirm": {
+          "name": "Confirm send",
+          "description": "Must be on. Each SMS may use the team's SMS quota."
+        }
+      }
+    }
+  },
+  "selector": {
+    "sms_recipient_type": {
+      "options": {
+        "players": "Players",
+        "leaders": "Leaders",
+        "guardians": "Guardians"
+      }
+    }
+  },
+  "issues": {
+    "legacy_entry_format": {
+      "title": "Outdated Svenskalag entry",
+      "description": "The entry \"{title}\" uses the old one-team-per-entry format, which is no longer supported. Remove it and add the login again under Settings > Devices & services, then add the teams again."
     }
   }
 }

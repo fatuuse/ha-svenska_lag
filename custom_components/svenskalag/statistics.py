@@ -57,7 +57,9 @@ def _rows(activities: list[dict[str, Any]], key: str) -> list[StatisticData]:
             continue
         hour = dt_util.as_utc(start.replace(minute=0, second=0, microsecond=0))
         by_hour[hour] = float(value)
-    return [StatisticData(start=h, mean=v, min=v, max=v) for h, v in sorted(by_hour.items())]
+    return [
+        StatisticData(start=h, mean=v, min=v, max=v) for h, v in sorted(by_hour.items())
+    ]
 
 
 def async_import_activity_stats(

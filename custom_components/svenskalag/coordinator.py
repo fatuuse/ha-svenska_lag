@@ -13,7 +13,7 @@ from homeassistant.exceptions import ConfigEntryAuthFailed
 from homeassistant.helpers.update_coordinator import DataUpdateCoordinator, UpdateFailed
 from homeassistant.util import dt as dt_util
 
-from .api import SvenskalagAuthError, SvenskalagError
+from .api import SvenskalagAuthError, SvenskalagClient, SvenskalagError
 from .const import (
     ACTIVE_AFTER,
     ACTIVE_BEFORE,
@@ -43,6 +43,7 @@ class SvenskalagData:
     membership_period_name: str | None = None
     membership_period_end: datetime | None = None
     card_valid_until: datetime | None = None
+    admin: dict[str, Any] | None = None
 
 
 def _parse(value: str | None) -> datetime | None:
@@ -71,6 +72,7 @@ def _normalize(raw: dict[str, Any]) -> dict[str, Any]:
         "attending": reply.get("attending"),
         "replied_at": _parse(reply.get("repliedAt")),
         "invited_at": _parse(invitation.get("invitedAt")),
+        "planned_invite_at": _parse(invitation.get("plannedAt")),
         "recipients": invitation.get("recipients"),
         "invitation_message": invitation.get("message"),
         "type_id": raw.get("typeId"),
@@ -79,6 +81,8 @@ def _normalize(raw: dict[str, Any]) -> dict[str, Any]:
         "reply_url": invitation.get("replyUrl"),
         "web_url": raw.get("webUrl"),
         "attending_count": raw.get("attendingCount"),
+        "attending_leaders": raw.get("attendingLeaders"),
+        "attending_players": raw.get("attendingPlayers"),
     }
 
 
@@ -91,7 +95,7 @@ class SvenskalagCoordinator(DataUpdateCoordinator[SvenskalagData]):
         self,
         hass: HomeAssistant,
         entry: ConfigEntry,
-        api: Any,
+        api: SvenskalagClient,
         subentry_id: str | None,
         team_slug: str | None,
     ) -> None:
@@ -144,7 +148,10 @@ class SvenskalagCoordinator(DataUpdateCoordinator[SvenskalagData]):
         self.update_interval = self._next_interval(data.activities)
         _LOGGER.debug(
             "Update done: %d activities, %d upcoming, %d need reply, next update in %s",
-            len(data.activities), data.upcoming_count, len(data.needs_reply), self.update_interval,
+            len(data.activities),
+            data.upcoming_count,
+            len(data.needs_reply),
+            self.update_interval,
         )
 
         try:
@@ -180,9 +187,12 @@ class SvenskalagCoordinator(DataUpdateCoordinator[SvenskalagData]):
     def _process(raw: dict[str, Any]) -> SvenskalagData:
         now = dt_util.now()
         person = raw.get("person") or {}
-        name = " ".join(
-            p for p in (person.get("firstName"), person.get("lastName")) if p
-        ).strip() or "Okänd"
+        name = (
+            " ".join(
+                p for p in (person.get("firstName"), person.get("lastName")) if p
+            ).strip()
+            or "Okänd"
+        )
 
         activities = sorted(
             (_normalize(a) for a in raw.get("activities", [])),
@@ -190,12 +200,14 @@ class SvenskalagCoordinator(DataUpdateCoordinator[SvenskalagData]):
         )
 
         upcoming = [
-            a for a in activities
+            a
+            for a in activities
             if a["start"] and a["start"] >= now and not a["cancelled"]
         ]
 
         needs_reply = [
-            a for a in upcoming
+            a
+            for a in upcoming
             if a["attending"] is None
             and a["reply_deadline"] is not None
             and a["reply_deadline"] > now
@@ -209,4 +221,5 @@ class SvenskalagCoordinator(DataUpdateCoordinator[SvenskalagData]):
             next_match=next((a for a in upcoming if a["is_game"]), None),
             upcoming_count=len(upcoming),
             needs_reply=needs_reply,
+            admin=raw.get("admin"),
         )

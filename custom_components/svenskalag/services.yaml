@@ -1,0 +1,27 @@
+send_sms:
+  fields:
+    device_id:
+      required: true
+      selector:
+        device:
+          integration: svenskalag
+    recipient_type:
+      required: true
+      selector:
+        select:
+          options:
+            - players
+            - leaders
+            - guardians
+          translation_key: sms_recipient_type
+    message:
+      required: true
+      example: "Glöm inte träningen imorgon kl 18:00!"
+      selector:
+        text:
+          multiline: true
+    confirm:
+      required: true
+      default: false
+      selector:
+        boolean:

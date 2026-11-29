@@ -1,0 +1,82 @@
+{
+  "entity": {
+    "sensor": {
+      "next_activity": {
+        "default": "mdi:calendar-clock"
+      },
+      "upcoming_count": {
+        "default": "mdi:calendar-multiple"
+      },
+      "next_training_attendance": {
+        "default": "mdi:whistle"
+      },
+      "next_match_attendance": {
+        "default": "mdi:hockey-sticks"
+      },
+      "next_training_players": {
+        "default": "mdi:account-group"
+      },
+      "next_training_leaders": {
+        "default": "mdi:account-tie"
+      },
+      "next_match_players": {
+        "default": "mdi:account-group"
+      },
+      "next_match_leaders": {
+        "default": "mdi:account-tie"
+      },
+      "next_training_invited": {
+        "default": "mdi:email-send-outline"
+      },
+      "next_training_not_attending": {
+        "default": "mdi:email-alert-outline"
+      },
+      "next_match_invited": {
+        "default": "mdi:email-send-outline"
+      },
+      "next_match_not_attending": {
+        "default": "mdi:email-alert-outline"
+      },
+      "unanswered_invitations": {
+        "default": "mdi:email-alert"
+      },
+      "sms_free": {
+        "default": "mdi:message-text-outline"
+      },
+      "new_applications": {
+        "default": "mdi:account-plus"
+      },
+      "pending_invites": {
+        "default": "mdi:email-outline"
+      },
+      "membership_period_end": {
+        "default": "mdi:calendar-end"
+      },
+      "card_valid_until": {
+        "default": "mdi:card-account-details-outline"
+      }
+    },
+    "binary_sensor": {
+      "needs_reply": {
+        "default": "mdi:email-outline",
+        "state": {
+          "on": "mdi:email-alert",
+          "off": "mdi:email-check-outline"
+        }
+      }
+    },
+    "calendar": {
+      "activities": {
+        "default": "mdi:calendar-text"
+      }
+    },
+    "button": {
+      "refresh_data": {
+        "default": "mdi:refresh"
+      }
+    }
+  },
+  "services": {
+    "send_sms": "mdi:message-text-fast-outline"
+  }
+}

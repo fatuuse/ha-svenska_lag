@@ -26,7 +26,9 @@ def _team_diagnostics(coordinator) -> dict[str, Any]:
         "subentry_id": coordinator.subentry_id,
         "last_update_success": coordinator.last_update_success,
         "update_interval": str(coordinator.update_interval),
-        "last_exception": str(coordinator.last_exception) if coordinator.last_exception else None,
+        "last_exception": str(coordinator.last_exception)
+        if coordinator.last_exception
+        else None,
         "summary": {
             "activities": len(data.activities),
             "upcoming": data.upcoming_count,
@@ -58,7 +60,9 @@ async def async_get_config_entry_diagnostics(
             "auth": auth,
             "data": async_redact_data(dict(entry.data), TO_REDACT),
             "options": {CONF_UPDATE_HOURS: entry.options.get(CONF_UPDATE_HOURS)},
-            "subentries": [sub.data.get("team_slug") for sub in entry.subentries.values()],
+            "subentries": [
+                sub.data.get("team_slug") for sub in entry.subentries.values()
+            ],
         },
         "teams": [_team_diagnostics(c) for c in entry.runtime_data.values()],
     }
