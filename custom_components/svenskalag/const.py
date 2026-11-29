@@ -1,31 +1,51 @@
 """Constants for the Svenskalag integration."""
 
 from datetime import timedelta
+from enum import StrEnum
+from typing import Final
 
-DOMAIN = "svenskalag"
+DOMAIN: Final = "svenskalag"
 
 # Person key (API) auth
-CONF_TOKEN = "token"
+CONF_TOKEN: Final = "token"
 
 # Username/password (web login) auth
-CONF_DOMAIN = "domain"
-CONF_TEAM_SLUG = "team_slug"
-CONF_USERNAME = "username"
-CONF_PASSWORD = "password"
+CONF_DOMAIN: Final = "domain"
+CONF_TEAM_SLUG: Final = "team_slug"
+CONF_USERNAME: Final = "username"
+CONF_PASSWORD: Final = "password"
 
 # Options
-CONF_UPDATE_HOURS = "update_hours"
+CONF_UPDATE_HOURS: Final = "update_hours"
 
 # Subentry type for one team under a username login
-SUBENTRY_TYPE_TEAM = "team"
-DEFAULT_UPDATE_HOURS = 12  # twice a day
+SUBENTRY_TYPE_TEAM: Final = "team"
+DEFAULT_UPDATE_HOURS: Final = 12  # twice a day
 
 # Faster polling around activities
-ACTIVE_INTERVAL = timedelta(minutes=5)
-ACTIVE_BEFORE = timedelta(minutes=60)
-ACTIVE_AFTER = timedelta(minutes=30)
+ACTIVE_INTERVAL: Final = timedelta(minutes=5)
+ACTIVE_BEFORE: Final = timedelta(minutes=60)
+ACTIVE_AFTER: Final = timedelta(minutes=30)
 
-API_BASE_URL = "https://api.svenskalag.se"
+API_BASE_URL: Final = "https://api.svenskalag.se"
 
-# How far ahead to fetch activities (API path).
-DAYS_AHEAD = 60
+# How far ahead to fetch activities. Covers a season.
+DAYS_AHEAD: Final = 180
+# How far ahead to read attendance. Reading it for every future event is costly.
+PRESENCE_DAYS: Final = 60
+
+# SMS service
+SERVICE_SEND_SMS: Final = "send_sms"
+MAX_SMS_LENGTH: Final = 320
+
+
+class SmsRecipientType(StrEnum):
+    """Who an SMS can be sent to."""
+
+    PLAYERS = "players"
+    LEADERS = "leaders"
+    GUARDIANS = "guardians"
+
+
+# Repair issue ids
+ISSUE_LEGACY_ENTRY_FORMAT: Final = "legacy_entry_format"

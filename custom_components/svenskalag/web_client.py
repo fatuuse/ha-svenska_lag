@@ -24,25 +24,57 @@ from urllib.parse import urljoin, urlparse
 import aiohttp
 from homeassistant.util import dt as dt_util
 
+from .admin_page import parse_admin_page
 from .api import SvenskalagAuthError, SvenskalagError
+from .const import PRESENCE_DAYS, SmsRecipientType
 
 _LOGGER = logging.getLogger(__name__)
 
 # URL month names. Hardcoded so the system locale does not matter.
 MONTHS_SV = (
-    "januari", "februari", "mars", "april", "maj", "juni",
-    "juli", "augusti", "september", "oktober", "november", "december",
+    "januari",
+    "februari",
+    "mars",
+    "april",
+    "maj",
+    "juni",
+    "juli",
+    "augusti",
+    "september",
+    "oktober",
+    "november",
+    "december",
 )
 
 # eventTypeId values, taken from the activity edit form.
 EVENT_TYPES = {
-    1: "Träning", 5: "Tävling", 6: "Cup", 7: "Match", 10: "Läger",
-    2: "Möte", 8: "Utbildning", 9: "Arbetspass", 4: "Övrigt",
+    1: "Träning",
+    5: "Tävling",
+    6: "Cup",
+    7: "Match",
+    10: "Läger",
+    2: "Möte",
+    8: "Utbildning",
+    9: "Arbetspass",
+    4: "Övrigt",
 }
 
 VOID_TAGS = frozenset(
-    {"area", "base", "br", "col", "embed", "hr", "img", "input",
-     "link", "meta", "source", "track", "wbr"}
+    {
+        "area",
+        "base",
+        "br",
+        "col",
+        "embed",
+        "hr",
+        "img",
+        "input",
+        "link",
+        "meta",
+        "source",
+        "track",
+        "wbr",
+    }
 )
 
 _INIT_RE = re.compile(r"^\s*vm\.init\((.*)\)\s*;?\s*$", re.DOTALL)
@@ -63,13 +95,14 @@ class _PageParser(HTMLParser):
         if tag == "body" and not self.body_attrs:
             self.body_attrs = attr
         # Same selector as the scraper: .//td/a[@class="invisible-link"]
+        href = attr.get("href")
         if (
             tag == "a"
             and attr.get("class") == "invisible-link"
             and "td" in self._stack
-            and attr.get("href")
+            and href
         ):
-            self.activity_hrefs.append(attr["href"])
+            self.activity_hrefs.append(href)
         if tag not in VOID_TAGS:
             self._stack.append(tag)
 
@@ -106,6 +139,19 @@ def _to_aware_iso(value: Any, tz) -> str | None:
     if parsed.tzinfo is None:
         parsed = parsed.replace(tzinfo=tz)
     return parsed.isoformat()
+
+
+def _months_between(first: date, last: date) -> list[tuple[int, int]]:
+    """Every (year, month) from the month of `first` through the month of `last`."""
+    months: list[tuple[int, int]] = []
+    year, month = first.year, first.month
+    while (year, month) <= (last.year, last.month):
+        months.append((year, month))
+        month += 1
+        if month > 12:
+            month = 1
+            year += 1
+    return months
 
 
 def _months_in_window(today: date) -> list[tuple[int, int]]:
@@ -146,20 +192,22 @@ def _parse_activity_page(html: str) -> tuple[dict[str, Any], list[dict[str, Any]
     parser.feed(html)
     init = parser.body_attrs.get("data-ng-init")
     if not init:
-        raise SvenskalagError("data-ng-init missing on activity page")
+        raise SvenskalagError("Aktivitetssidan saknar förväntad data (data-ng-init)")
     match = _INIT_RE.match(init)
     if not match:
-        raise SvenskalagError("data-ng-init has an unexpected format")
+        raise SvenskalagError("Aktivitetssidans data hade ett oväntat format")
     try:
         data = json.loads(match.group(1))
     except ValueError as err:
-        raise SvenskalagError(f"data-ng-init is not valid JSON: {err}") from err
+        raise SvenskalagError(
+            f"Aktivitetssidans data är inte giltig JSON: {err}"
+        ) from err
     schedules = data.get("schedules")
     if schedules is None and data.get("scheduleDate"):
         # Matches have no schedules list. Their one occurrence is the page itself.
         schedules = [_single_occurrence(data)]
     if not isinstance(schedules, list):
-        raise SvenskalagError("data-ng-init has no schedules list")
+        raise SvenskalagError("Aktivitetssidans data saknar schemalista")
     return data, schedules
 
 
@@ -170,8 +218,13 @@ def _map_schedule(
     is_game: bool,
     web_url: str,
     tz,
+    invite: dict[str, Any] | None = None,
 ) -> dict[str, Any] | None:
-    """Convert one occurrence in a series into the API's activity shape."""
+    """Convert one occurrence in a series into the API's activity shape.
+
+    invite is the summary from the invites endpoint (see _summarize_invites).
+    When it is missing, the schedule's own fields are used instead.
+    """
     start = _to_aware_iso(schedule.get("scheduleDate"), tz)
     if start is None:
         return None
@@ -180,14 +233,28 @@ def _map_schedule(
     gathering_at = None
     gathering_minutes = series.get("gatheringTime")
     if isinstance(gathering_minutes, str) and gathering_minutes.isdigit():
-        gathering_at = (start_dt - timedelta(minutes=int(gathering_minutes))).isoformat()
+        gathering_at = (
+            start_dt - timedelta(minutes=int(gathering_minutes))
+        ).isoformat()
 
-    recipients = schedule.get("recipients")
+    info = invite or {}
+    recipients = info.get("recipients")
+    schedule_recipients = schedule.get("recipients")
+    if recipients is None and isinstance(schedule_recipients, list):
+        recipients = len(schedule_recipients)
+
+    invited_at = _to_aware_iso(info.get("invitedAt"), tz) or _to_aware_iso(
+        schedule.get("firstInvite"), tz
+    )
+    event_type_id = series.get("eventTypeId")
+    type_name = (
+        EVENT_TYPES.get(event_type_id) if isinstance(event_type_id, int) else None
+    )
     return {
         "id": schedule.get("id"),
         "title": schedule.get("text") or series.get("scheduleText"),
-        "typeId": series.get("eventTypeId"),
-        "typeName": EVENT_TYPES.get(series.get("eventTypeId")),
+        "typeId": event_type_id,
+        "typeName": type_name,
         "teamName": team_slug,
         "isGame": is_game,
         "opponent": series.get("opponent"),
@@ -204,13 +271,17 @@ def _map_schedule(
         "reply": None,
         "webUrl": web_url,
         "invitation": {
-            "invitedAt": _to_aware_iso(schedule.get("firstInvite"), tz),
+            "invitedAt": invited_at,
+            "plannedAt": _to_aware_iso(info.get("plannedAt"), tz),
             "secondInviteAt": _to_aware_iso(schedule.get("secondInvite"), tz),
-            "recipients": len(recipients) if isinstance(recipients, list) else None,
+            "recipients": recipients,
+            "reminders": info.get("reminders", 0),
             "message": schedule.get("message"),
         },
         # Filled in for upcoming activities from the presence page.
         "attendingCount": None,
+        "attendingLeaders": None,
+        "attendingPlayers": None,
     }
 
 
@@ -220,7 +291,9 @@ _ATTENDING_MEMBERS_RE = re.compile(
 )
 
 
-def _find_matching_bracket(text: str, start: int, opening: str = "[", closing: str = "]") -> int | None:
+def _find_matching_bracket(
+    text: str, start: int, opening: str = "[", closing: str = "]"
+) -> int | None:
     """Return the index of the bracket that closes the one at `start`, or None."""
     depth = 0
     quote: str | None = None
@@ -327,15 +400,160 @@ def _parse_attending_count(html: str) -> tuple[int | None, list[str]]:
         if array_end is None:
             return None, ["attendingMembers"]
 
-        array_content = script[array_start + 1:array_end]
+        array_content = script[array_start + 1 : array_end]
         return _count_top_level_entries(array_content), ["attendingMembers"]
 
     return None, []
+
+
+_MEMBER_TYPES_RE = re.compile(
+    r"""["']?(?:memberTypeIds|memberTypes)["']?\s*:\s*\[([^\]]*)\]""",
+    re.IGNORECASE,
+)
+_FIELD_NAME_RE = re.compile(r"""["']?([A-Za-z_]\w*)["']?\s*:""")
+# Member type ids from the activity page: 1 = Spelare, 2 = Ledare.
+LEADER_TYPE_ID = 2
+
+
+def _split_top_level(text: str) -> list[str]:
+    """Split an array body on commas that are not inside strings, [] or {}."""
+    entries: list[str] = []
+    current: list[str] = []
+    bracket_depth = 0
+    brace_depth = 0
+    quote: str | None = None
+    escaped = False
+
+    for char in text:
+        if escaped:
+            escaped = False
+            current.append(char)
+            continue
+        if char == "\\" and quote is not None:
+            escaped = True
+            current.append(char)
+            continue
+        if char in ("'", '"'):
+            if quote is None:
+                quote = char
+            elif quote == char:
+                quote = None
+            current.append(char)
+            continue
+        if quote is None:
+            if char == "[":
+                bracket_depth += 1
+            elif char == "]":
+                bracket_depth -= 1
+            elif char == "{":
+                brace_depth += 1
+            elif char == "}":
+                brace_depth -= 1
+            elif char == "," and bracket_depth == 0 and brace_depth == 0:
+                entries.append("".join(current))
+                current = []
+                continue
+        current.append(char)
+
+    entries.append("".join(current))
+    return [entry.strip() for entry in entries if entry.strip()]
+
+
+def _entry_member_types(entry: str) -> set[int] | None:
+    """Member type ids for one attending member, or None if the entry has no type field."""
+    match = _MEMBER_TYPES_RE.search(entry)
+    if not match:
+        return None
+    body = match.group(1)
+    if "{" in body:
+        ids = re.findall(r"""["']?id["']?\s*:\s*(\d+)""", body)
+    else:
+        ids = re.findall(r"\d+", body)
+    return {int(value) for value in ids}
+
+
+def _parse_attendance_breakdown(html: str) -> dict[str, Any] | None:
+    """Split the attending members into leaders and players.
+
+    Players are everyone who is not a leader. That matches the activity page,
+    which says "deltagare" means everyone except leaders. Returns None if the
+    presence data is missing. leaders and players are None if the member
+    entries have no member type field.
+    """
+    head = html.split("</head>", 1)[0]
+    for match in _SCRIPT_RE.finditer(head):
+        script = match.group(1)
+        member_match = _ATTENDING_MEMBERS_RE.search(script)
+        if not member_match:
+            continue
+        array_start = member_match.end() - 1
+        array_end = _find_matching_bracket(script, array_start)
+        if array_end is None:
+            return None
+
+        entries = _split_top_level(script[array_start + 1 : array_end])
+        fields = (
+            sorted({name for name in _FIELD_NAME_RE.findall(entries[0])})
+            if entries
+            else []
+        )
+        types = [_entry_member_types(entry) for entry in entries]
+        if any(member_types is None for member_types in types):
+            return {
+                "total": len(entries),
+                "leaders": None,
+                "players": None,
+                "fields": fields,
+            }
+
+        leaders = sum(
+            1
+            for member_types in types
+            if member_types and LEADER_TYPE_ID in member_types
+        )
+        return {
+            "total": len(entries),
+            "leaders": leaders,
+            "players": len(entries) - leaders,
+            "fields": fields,
+        }
+    return None
+
+
+def _summarize_invites(rows: list[dict[str, Any]]) -> dict[str, Any]:
+    """Summarize one occurrence's invite rows from the invites endpoint.
+
+    invitedAt is the latest initial invite that was sent. Reminders are counted
+    separately. plannedAt is the next invite not sent yet, such as an automatic
+    one scheduled in advance. Dates are compared as ISO strings.
+    """
+    sent_initial = sorted(
+        (
+            r
+            for r in rows
+            if r.get("isSent") and not r.get("isReminder") and r.get("date")
+        ),
+        key=lambda r: r["date"],
+    )
+    reminders = sum(1 for r in rows if r.get("isSent") and r.get("isReminder"))
+    planned = sorted(
+        (r for r in rows if not r.get("isSent") and r.get("date")),
+        key=lambda r: r["date"],
+    )
+    last = sent_initial[-1] if sent_initial else None
+    return {
+        "invitedAt": last["date"] if last else None,
+        "recipients": last.get("sentToAmount") if last else None,
+        "reminders": reminders,
+        "plannedAt": planned[0]["date"] if planned else None,
+    }
+
 
 class SvenskalagWebClient:
     """Logs in with username and password and reads the team pages."""
 
     supports_replies = False
+    supports_admin = True
 
     def __init__(
         self,
@@ -360,7 +578,9 @@ class SvenskalagWebClient:
     def _month_url(self, year: int, month: int) -> str:
         return self._url(f"kalender/{year}/{MONTHS_SV[month - 1]}")
 
-    async def _fetch(self, url: str, post_data: dict[str, str] | None = None) -> tuple[str, str]:
+    async def _fetch(
+        self, url: str, post_data: dict[str, str] | None = None
+    ) -> tuple[str, str]:
         """Return (final_url, body). Raises SvenskalagError on failure."""
         timeout = aiohttp.ClientTimeout(total=30)
         method = "GET" if post_data is None else "POST"
@@ -375,16 +595,19 @@ class SvenskalagWebClient:
                 text = await resp.text()
                 _LOGGER.debug(
                     "%s %s -> %s, %d bytes, %.0f ms",
-                    method, url, resp.status, len(text),
+                    method,
+                    url,
+                    resp.status,
+                    len(text),
                     (time.monotonic() - started) * 1000,
                 )
                 if resp.status >= 400:
-                    raise SvenskalagError(f"HTTP {resp.status} from {url}")
+                    raise SvenskalagError(f"HTTP {resp.status} från {url}")
                 return str(resp.url), text
         except SvenskalagError:
             raise
         except (aiohttp.ClientError, TimeoutError) as err:
-            raise SvenskalagError(f"Request to {url} failed: {err}") from err
+            raise SvenskalagError(f"Anropet till {url} misslyckades: {err}") from err
 
     @staticmethod
     def _is_authenticated(final_url: str, html: str) -> bool:
@@ -400,14 +623,14 @@ class SvenskalagWebClient:
         try:
             payload = json.loads(body)
         except ValueError as err:
-            raise SvenskalagError("Login response was not JSON") from err
+            raise SvenskalagError("Inloggningssvaret var inte JSON") from err
         if isinstance(payload, dict) and payload.get("error"):
             raise SvenskalagAuthError(str(payload["error"]))
 
         today = dt_util.now().date()
         final_url, html = await self._fetch(self._month_url(today.year, today.month))
         if not self._is_authenticated(final_url, html):
-            raise SvenskalagAuthError("Login was not accepted by the site")
+            raise SvenskalagAuthError("Inloggningen godkändes inte av sajten")
         self._logged_in = True
         _LOGGER.debug("Login accepted for team %s on %s", self._team_slug, self._domain)
 
@@ -423,52 +646,139 @@ class SvenskalagWebClient:
             await self.async_login()
             final_url, html = await self._fetch(url)
             if not self._is_authenticated(final_url, html):
-                raise SvenskalagAuthError("Session is not authenticated")
+                raise SvenskalagAuthError("Sessionen är inte inloggad")
 
         parser = _PageParser()
         parser.feed(html)
         links = {urljoin(final_url, href) for href in parser.activity_hrefs}
         own = [link for link in links if _activity_from_link(link, self._team_slug)]
-        report["months"].append({
-            "month": f"{year}-{month:02d}",
-            "html_bytes": len(html),
-            "relogin": relogin,
-            "invisible_link_in_html": "invisible-link" in html,
-            "td_links": len(parser.activity_hrefs),
-            "links": len(links),
-            "own": len(own),
-            # Raw hrefs from the calendar, to see the link format. Contain no personal data.
-            "sample_hrefs": parser.activity_hrefs[:5],
-        })
-        _LOGGER.debug("Month %s sample hrefs: %s", f"{year}-{month:02d}", parser.activity_hrefs[:5])
+        report["months"].append(
+            {
+                "month": f"{year}-{month:02d}",
+                "html_bytes": len(html),
+                "relogin": relogin,
+                "invisible_link_in_html": "invisible-link" in html,
+                "td_links": len(parser.activity_hrefs),
+                "links": len(links),
+                "own": len(own),
+                # Raw hrefs from the calendar, to see the link format. Contain no personal data.
+                "sample_hrefs": parser.activity_hrefs[:5],
+            }
+        )
+        _LOGGER.debug(
+            "Month %s sample hrefs: %s",
+            f"{year}-{month:02d}",
+            parser.activity_hrefs[:5],
+        )
         return sorted(own)
 
-    async def _async_attending_count(self, activity_id: int) -> int | None:
+    async def _async_invite_info(self, schedule_id: str) -> dict[int, dict[str, Any]]:
+        """Read invite rows for every occurrence in a series. One request per series."""
+        url = (
+            f"https://{self._domain}/api/v1/{self._team_slug}"
+            f"/schedules/invites/activities?scheduleId={schedule_id}"
+        )
+        try:
+            _, body = await self._fetch(url)
+            payload = json.loads(body)
+        except (SvenskalagError, ValueError) as err:
+            _LOGGER.warning(
+                "Could not read invites for series %s: %s", schedule_id, err
+            )
+            return {}
+        if not isinstance(payload, dict):
+            return {}
+        summaries: dict[int, dict[str, Any]] = {}
+        for item in payload.get("activities") or []:
+            occurrence_id = item.get("id")
+            if isinstance(occurrence_id, int):
+                summaries[occurrence_id] = _summarize_invites(
+                    item.get("inviteRows") or []
+                )
+        return summaries
+
+    async def _async_attendance(
+        self, activity_id: int
+    ) -> tuple[int | None, dict[str, Any] | None]:
+        """Return (total attending, breakdown) for one activity's presence page.
+
+        breakdown splits the total into leaders and players when the member
+        type is present on each entry; otherwise its leaders/players are None.
+        Fetches the page once and parses it both ways.
+        """
         url = self._url(f"controlpanel/presence/chooseparticipants/{activity_id}")
         try:
             _, html = await self._fetch(url)
         except SvenskalagError as err:
-            _LOGGER.warning("Could not read attendance for activity %s: %s", activity_id, err)
-            self.last_report.setdefault("presence", []).append({"id": activity_id, "error": str(err)})
-            return None
+            _LOGGER.warning(
+                "Could not read attendance for activity %s: %s", activity_id, err
+            )
+            self.last_report.setdefault("presence", []).append(
+                {"id": activity_id, "error": str(err)}
+            )
+            return None, None
+
         count, keys = _parse_attending_count(html)
+        breakdown = _parse_attendance_breakdown(html)
         self.last_report.setdefault("presence", []).append(
-            {"id": activity_id, "count": count, "keys": keys[:20]}
+            {
+                "id": activity_id,
+                "count": count,
+                "keys": keys[:20],
+                "breakdown": breakdown,
+            }
         )
-        _LOGGER.debug("Attendance for activity %s: %s", activity_id, count)
+        _LOGGER.debug(
+            "Attendance for activity %s: %s (breakdown: %s)",
+            activity_id,
+            count,
+            breakdown,
+        )
         if count is None:
             _LOGGER.warning(
                 "No attendingMembers for activity %s. initData keys found: %s",
-                activity_id, keys,
+                activity_id,
+                keys,
             )
-        return count
+        return count, breakdown
+
+    async def async_send_sms(
+        self, recipient_type: SmsRecipientType, message: str
+    ) -> None:
+        """Send an SMS to one recipient group (players, leaders or guardians).
+
+        NOT YET IMPLEMENTED. The send endpoint itself is known
+        (POST /api/v1/<team>/messaging/sms/send with userIds and
+        guardianIdsByUser), but how the site maps "players", "leaders" and
+        "guardians" to member ids is not yet confirmed. Calling this always
+        fails until that mapping is known, so the permission and validation
+        checks around it can be built and tested before the send itself is
+        wired up.
+        """
+        raise SvenskalagError(
+            "SMS-sändning är inte implementerad ännu: mappningen från mottagartyp "
+            "till medlems-id:n på sajten är inte bekräftad."
+        )
+
+    async def _async_fetch_admin(self, report: dict[str, Any]) -> dict[str, Any] | None:
+        """Read the admin numbers. A missing page or missing rights is not an error."""
+        try:
+            _, page = await self._fetch(self._url("sms/skicka"))
+        except SvenskalagError as err:
+            report["admin"] = {"error": str(err)}
+            _LOGGER.debug("Admin page not available: %s", err)
+            return None
+        admin = parse_admin_page(page)
+        # The report holds only counts, so it is safe to show in diagnostics.
+        report["admin"] = admin if admin is not None else {"parsed": False}
+        _LOGGER.debug("Admin numbers: %s", report["admin"])
+        return admin
 
     async def async_get_my_activities(self, start: date, end: date) -> dict[str, Any]:
         """Return activities in the same shape as the /me/activities API."""
         if not self._logged_in:
             await self.async_login()
 
-        today = dt_util.now().date()
         tz = dt_util.get_default_time_zone()
         report: dict[str, Any] = {
             "started": dt_util.now().isoformat(),
@@ -482,7 +792,7 @@ class SvenskalagWebClient:
         self.last_report = report
 
         urls: set[str] = set()
-        for year, month in _months_in_window(today):
+        for year, month in _months_between(start, end):
             urls.update(await self._fetch_month_links(year, month, report))
         report["links_total"] = len(urls)
 
@@ -496,7 +806,9 @@ class SvenskalagWebClient:
                 continue
             activity_id, is_game = parsed
             if activity_id.isdigit() and int(activity_id) in seen_ids:
-                report["activity_pages"].append({"id": activity_id, "skipped": "covered_by_series"})
+                report["activity_pages"].append(
+                    {"id": activity_id, "skipped": "covered_by_series"}
+                )
                 continue
 
             edit_url = (
@@ -514,11 +826,25 @@ class SvenskalagWebClient:
                 _LOGGER.warning("Skipping activity %s: %s", activity_id, err)
                 continue
 
-            page_report.update(ok=True, occurrences=len(schedules))
+            invite_info = await self._async_invite_info(activity_id)
+            page_report.update(
+                ok=True, occurrences=len(schedules), invites=len(invite_info)
+            )
             for schedule in schedules:
-                if isinstance(schedule.get("id"), int):
-                    seen_ids.add(schedule["id"])
-                mapped = _map_schedule(series, schedule, self._team_slug, is_game, url, tz)
+                schedule_id = schedule.get("id")
+                if isinstance(schedule_id, int):
+                    seen_ids.add(schedule_id)
+                mapped = _map_schedule(
+                    series,
+                    schedule,
+                    self._team_slug,
+                    is_game,
+                    url,
+                    tz,
+                    invite_info.get(schedule_id)
+                    if isinstance(schedule_id, int)
+                    else None,
+                )
                 if mapped is None:
                     report["dropped"]["no_start"] += 1
                     continue
@@ -531,16 +857,33 @@ class SvenskalagWebClient:
         # Attendance is only read for upcoming activities, to limit requests.
         now = dt_util.now()
         for activity in activities:
-            if activity["isCancelled"] or datetime.fromisoformat(activity["startsAt"]) < now:
+            starts = datetime.fromisoformat(activity["startsAt"])
+            if (
+                activity["isCancelled"]
+                or starts < now
+                or starts > now + timedelta(days=PRESENCE_DAYS)
+            ):
                 continue
-            activity["attendingCount"] = await self._async_attending_count(activity["id"])
+            count, breakdown = await self._async_attendance(activity["id"])
+            activity["attendingCount"] = count
+            activity["attendingLeaders"] = (
+                breakdown.get("leaders") if breakdown else None
+            )
+            activity["attendingPlayers"] = (
+                breakdown.get("players") if breakdown else None
+            )
 
+        admin = await self._async_fetch_admin(report)
         report["in_range"] = len(activities)
         report["finished"] = dt_util.now().isoformat()
         _LOGGER.debug(
-            "Fetched %d activities in range %s to %s", len(activities), start, end,
+            "Fetched %d activities in range %s to %s",
+            len(activities),
+            start,
+            end,
         )
         return {
             "person": {"firstName": self._username, "lastName": ""},
             "activities": activities,
+            "admin": admin,
         }

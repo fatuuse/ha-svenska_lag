@@ -20,7 +20,9 @@ def parse_iso(value: Any) -> datetime | None:
     return parsed
 
 
-def current_period(periods: list[dict[str, Any]], now: datetime) -> dict[str, Any] | None:
+def current_period(
+    periods: list[dict[str, Any]], now: datetime
+) -> dict[str, Any] | None:
     """The period that contains `now`. If several do, the one that started last."""
     active: list[tuple[datetime, dict[str, Any]]] = []
     for period in periods:

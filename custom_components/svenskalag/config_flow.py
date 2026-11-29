@@ -99,10 +99,16 @@ class SvenskalagConfigFlow(ConfigFlow, domain=DOMAIN):
     def async_get_options_flow(config_entry: ConfigEntry) -> OptionsFlow:
         return SvenskalagOptionsFlow()
 
-    async def async_step_user(self, user_input: dict[str, Any] | None = None) -> ConfigFlowResult:
-        return self.async_show_menu(step_id="user", menu_options=["credentials", "token"])
+    async def async_step_user(
+        self, user_input: dict[str, Any] | None = None
+    ) -> ConfigFlowResult:
+        return self.async_show_menu(
+            step_id="user", menu_options=["credentials", "token"]
+        )
 
-    async def async_step_credentials(self, user_input: dict[str, Any] | None = None) -> ConfigFlowResult:
+    async def async_step_credentials(
+        self, user_input: dict[str, Any] | None = None
+    ) -> ConfigFlowResult:
         """First step: the login. The next step asks for the first team."""
         if user_input is not None:
             domain = _clean_domain(user_input[CONF_DOMAIN])
@@ -115,9 +121,13 @@ class SvenskalagConfigFlow(ConfigFlow, domain=DOMAIN):
                 CONF_PASSWORD: user_input[CONF_PASSWORD],
             }
             return await self.async_step_team()
-        return self.async_show_form(step_id="credentials", data_schema=STEP_CREDENTIALS_SCHEMA)
+        return self.async_show_form(
+            step_id="credentials", data_schema=STEP_CREDENTIALS_SCHEMA
+        )
 
-    async def async_step_team(self, user_input: dict[str, Any] | None = None) -> ConfigFlowResult:
+    async def async_step_team(
+        self, user_input: dict[str, Any] | None = None
+    ) -> ConfigFlowResult:
         """Second step: the first team. The login is checked against this team, and the entry is created with it."""
         errors: dict[str, str] = {}
         creds = self._credentials
@@ -144,9 +154,13 @@ class SvenskalagConfigFlow(ConfigFlow, domain=DOMAIN):
                         }
                     ],
                 )
-        return self.async_show_form(step_id="team", data_schema=STEP_TEAM_SCHEMA, errors=errors)
+        return self.async_show_form(
+            step_id="team", data_schema=STEP_TEAM_SCHEMA, errors=errors
+        )
 
-    async def async_step_token(self, user_input: dict[str, Any] | None = None) -> ConfigFlowResult:
+    async def async_step_token(
+        self, user_input: dict[str, Any] | None = None
+    ) -> ConfigFlowResult:
         errors: dict[str, str] = {}
         if user_input is not None:
             token = user_input[CONF_TOKEN].strip()
@@ -163,7 +177,9 @@ class SvenskalagConfigFlow(ConfigFlow, domain=DOMAIN):
                     title=f"Svenskalag – {name}",
                     data={CONF_TOKEN: token},
                 )
-        return self.async_show_form(step_id="token", data_schema=STEP_TOKEN_SCHEMA, errors=errors)
+        return self.async_show_form(
+            step_id="token", data_schema=STEP_TOKEN_SCHEMA, errors=errors
+        )
 
     async def async_step_reauth(self, entry_data: dict[str, Any]) -> ConfigFlowResult:
         return await self.async_step_reauth_confirm()
@@ -184,11 +200,15 @@ class SvenskalagConfigFlow(ConfigFlow, domain=DOMAIN):
                     password = user_input[CONF_PASSWORD]
                     # Check against one team, if the login has any.
                     team = next(
-                        (sub.data[CONF_TEAM_SLUG] for sub in entry.subentries.values()), None
+                        (sub.data[CONF_TEAM_SLUG] for sub in entry.subentries.values()),
+                        None,
                     )
                     if team:
                         await _async_check_login(
-                            entry.data[CONF_DOMAIN], team, entry.data[CONF_USERNAME], password
+                            entry.data[CONF_DOMAIN],
+                            team,
+                            entry.data[CONF_USERNAME],
+                            password,
                         )
                     new_data = {CONF_PASSWORD: password}
             except SvenskalagAuthError:
@@ -217,7 +237,9 @@ class SvenskalagConfigFlow(ConfigFlow, domain=DOMAIN):
 class SvenskalagTeamSubentryFlow(ConfigSubentryFlow):
     """Add one team under an existing username login."""
 
-    async def async_step_user(self, user_input: dict[str, Any] | None = None) -> SubentryFlowResult:
+    async def async_step_user(
+        self, user_input: dict[str, Any] | None = None
+    ) -> SubentryFlowResult:
         entry = self._get_entry()
 
         # Only username logins have teams. Person key logins do not.
@@ -255,7 +277,9 @@ class SvenskalagTeamSubentryFlow(ConfigSubentryFlow):
 class SvenskalagOptionsFlow(OptionsFlow):
     """Set how often data is fetched."""
 
-    async def async_step_init(self, user_input: dict[str, Any] | None = None) -> ConfigFlowResult:
+    async def async_step_init(
+        self, user_input: dict[str, Any] | None = None
+    ) -> ConfigFlowResult:
         if user_input is not None:
             return self.async_create_entry(title="", data=user_input)
         current = self.config_entry.options.get(CONF_UPDATE_HOURS, DEFAULT_UPDATE_HOURS)
