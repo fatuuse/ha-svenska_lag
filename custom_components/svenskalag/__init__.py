@@ -44,6 +44,9 @@ from .web_client import SvenskalagWebClient
 
 _LOGGER = logging.getLogger(__name__)
 
+# This integration is only set up from config entries, never from YAML.
+CONFIG_SCHEMA = cv.config_entry_only_config_schema(DOMAIN)
+
 SEND_SMS_SCHEMA = vol.Schema(
     {
         vol.Required("device_id"): cv.string,
