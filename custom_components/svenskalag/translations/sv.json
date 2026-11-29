@@ -120,6 +120,27 @@
       },
       "unanswered_invitations": {
         "name": "Obesvarade kallelser"
+      },
+      "sms_free": {
+        "name": "Gratis-SMS kvar"
+      },
+      "new_applications": {
+        "name": "Nya ansökningar"
+      },
+      "pending_invites": {
+        "name": "Kallelser att svara på"
+      },
+      "next_training_players": {
+        "name": "Deltagare anmälda nästa träning"
+      },
+      "next_training_leaders": {
+        "name": "Ledare anmälda nästa träning"
+      },
+      "next_match_players": {
+        "name": "Deltagare anmälda nästa match"
+      },
+      "next_match_leaders": {
+        "name": "Ledare anmälda nästa match"
       }
     },
     "binary_sensor": {
@@ -131,6 +152,50 @@
       "activities": {
         "name": "Aktiviteter"
       }
+    },
+    "button": {
+      "refresh_data": {
+        "name": "Uppdatera data"
+      }
+    }
+  },
+  "services": {
+    "send_sms": {
+      "name": "Skicka SMS",
+      "description": "Skicka ett SMS till ett lags deltagare, ledare eller målsmän. Bara en inloggad administratör i Home Assistant kan köra detta.",
+      "fields": {
+        "device_id": {
+          "name": "Lag",
+          "description": "Vilket Svenskalag-lag SMS:et ska skickas från."
+        },
+        "recipient_type": {
+          "name": "Mottagare",
+          "description": "Vilka som ska få meddelandet."
+        },
+        "message": {
+          "name": "Meddelande",
+          "description": "SMS-text, högst 320 tecken."
+        },
+        "confirm": {
+          "name": "Bekräfta sändning",
+          "description": "Måste vara på. Varje SMS kan förbruka lagets SMS-kvot."
+        }
+      }
+    }
+  },
+  "selector": {
+    "sms_recipient_type": {
+      "options": {
+        "players": "Deltagare",
+        "leaders": "Ledare",
+        "guardians": "Målsmän"
+      }
+    }
+  },
+  "issues": {
+    "legacy_entry_format": {
+      "title": "Föråldrad Svenskalag-post",
+      "description": "Posten \"{title}\" använder det gamla formatet med ett lag per post, vilket inte längre stöds. Ta bort posten och lägg till inloggningen igen under Inställningar > Enheter och tjänster, lägg sedan till lagen på nytt."
     }
   }
 }
