@@ -78,7 +78,9 @@ VOID_TAGS = frozenset(
 )
 
 _INIT_RE = re.compile(r"^\s*vm\.init\((.*)\)\s*;?\s*$", re.DOTALL)
-_SCRIPT_RE = re.compile(r"<script\b[^>]*>(.*?)</script\s*>", re.DOTALL | re.IGNORECASE)
+_SCRIPT_RE = re.compile(
+    r"<script\b[^>]*>(.*?)</script[^>]*>", re.DOTALL | re.IGNORECASE
+)
 
 
 class _PageParser(HTMLParser):

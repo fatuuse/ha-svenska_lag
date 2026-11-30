@@ -114,7 +114,12 @@ async def _async_check_login(
         await session.close()
 
 
-class SvenskalagConfigFlow(ConfigFlow, domain=DOMAIN):
+class SvenskalagConfigFlow(
+    ConfigFlow,  # type: ignore[call-arg]  # ConfigFlow's real __init_subclass__ accepts
+    # domain=; mypy only sees this when homeassistant itself is installed, which our
+    # tooling deliberately avoids (see pyproject.toml's test dependency group).
+    domain=DOMAIN,
+):
     """Handle a config flow for Svenskalag."""
 
     VERSION = 1
