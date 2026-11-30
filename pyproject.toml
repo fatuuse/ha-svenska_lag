@@ -1,5 +1,5 @@
 [project]
-name = "svenska_lag"
+name = "svenskalag"
 version = "0.0.0"
 requires-python = ">=3.11"
 
@@ -8,6 +8,8 @@ test = [
     "ruff",
     "mypy",
     "pytest",
+    "pytest-asyncio",
+    "aiohttp",
 ]
 
 [tool.ruff]

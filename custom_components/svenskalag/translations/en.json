@@ -37,7 +37,11 @@
         "title": "Add first team",
         "description": "Enter the team's slug from its address, for example ingaroif-innebandy-innebandyp2015. The login is checked against this team.",
         "data": {
-          "team_slug": "Team slug"
+          "team_slug": "Team slug",
+          "team_name": "Display name (optional)"
+        },
+        "data_description": {
+          "team_name": "Shown instead of the slug in Home Assistant. Leave empty for a name guessed from the slug, for example \"Innebandy P2015\" from \"ingaroif-innebandy-innebandyp2015\"."
         }
       }
     },
@@ -61,7 +65,11 @@
           "title": "Add team",
           "description": "Enter the team's slug from its address, for example ingaroif-innebandy-innebandyp2015.",
           "data": {
-            "team_slug": "Team slug"
+            "team_slug": "Team slug",
+            "team_name": "Display name (optional)"
+          },
+          "data_description": {
+            "team_name": "Shown instead of the slug in Home Assistant. Leave empty for a name guessed from the slug, for example \"Innebandy P2015\" from \"ingaroif-innebandy-innebandyp2015\"."
           }
         }
       },

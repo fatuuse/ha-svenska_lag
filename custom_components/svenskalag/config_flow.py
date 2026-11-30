@@ -27,6 +27,7 @@ from .api import SvenskalagApi, SvenskalagAuthError, SvenskalagError
 from .const import (
     CONF_DOMAIN,
     CONF_PASSWORD,
+    CONF_TEAM_NAME,
     CONF_TEAM_SLUG,
     CONF_TOKEN,
     CONF_UPDATE_HOURS,
@@ -47,7 +48,12 @@ STEP_CREDENTIALS_SCHEMA = vol.Schema(
     }
 )
 
-STEP_TEAM_SCHEMA = vol.Schema({vol.Required(CONF_TEAM_SLUG): str})
+STEP_TEAM_SCHEMA = vol.Schema(
+    {
+        vol.Required(CONF_TEAM_SLUG): str,
+        vol.Optional(CONF_TEAM_NAME): str,
+    }
+)
 
 STEP_PASSWORD_SCHEMA = vol.Schema({vol.Required(CONF_PASSWORD): str})
 
@@ -61,6 +67,33 @@ def _clean_domain(value: str) -> str:
 
 def _clean_slug(value: str) -> str:
     return value.strip().strip("/")
+
+
+def _default_team_name(slug: str) -> str:
+    """A readable default name derived from the team slug.
+
+    Svenskalag slugs are typically "<club>-<sport>-<sport><code>", for
+    example "ingaroif-innebandy-innebandyp2015". The last segment repeats an
+    earlier segment (the sport) as a prefix, followed by a short team code
+    such as "p2015". Stripping that shared prefix gives a readable name like
+    "Innebandy P2015". Slugs that don't follow this pattern fall back to a
+    plain capitalized form of the last segment.
+    """
+    parts = [part for part in slug.split("-") if part]
+    if not parts:
+        return slug
+
+    last = parts[-1]
+    earlier_parts = parts[:-1]
+    matches = [part for part in earlier_parts if last.lower().startswith(part.lower())]
+    if matches:
+        prefix = max(matches, key=len)
+        suffix = last[len(prefix) :]
+        if suffix:
+            return f"{prefix.capitalize()} {suffix.upper()}"
+        return prefix.capitalize()
+
+    return last.capitalize()
 
 
 def _person_name(raw: dict[str, Any]) -> str:
@@ -81,7 +114,12 @@ async def _async_check_login(
         await session.close()
 
 
-class SvenskalagConfigFlow(ConfigFlow, domain=DOMAIN):
+class SvenskalagConfigFlow(
+    ConfigFlow,  # type: ignore[call-arg]  # ConfigFlow's real __init_subclass__ accepts
+    # domain=; mypy only sees this when homeassistant itself is installed, which our
+    # tooling deliberately avoids (see pyproject.toml's test dependency group).
+    domain=DOMAIN,
+):
     """Handle a config flow for Svenskalag."""
 
     VERSION = 1
@@ -133,6 +171,9 @@ class SvenskalagConfigFlow(ConfigFlow, domain=DOMAIN):
         creds = self._credentials
         if user_input is not None:
             team = _clean_slug(user_input[CONF_TEAM_SLUG])
+            team_name = user_input.get(
+                CONF_TEAM_NAME, ""
+            ).strip() or _default_team_name(team)
             try:
                 await _async_check_login(
                     creds[CONF_DOMAIN], team, creds[CONF_USERNAME], creds[CONF_PASSWORD]
@@ -148,7 +189,7 @@ class SvenskalagConfigFlow(ConfigFlow, domain=DOMAIN):
                     subentries=[
                         {
                             "subentry_type": SUBENTRY_TYPE_TEAM,
-                            "title": team,
+                            "title": team_name,
                             "unique_id": team,
                             "data": {CONF_TEAM_SLUG: team},
                         }
@@ -249,6 +290,9 @@ class SvenskalagTeamSubentryFlow(ConfigSubentryFlow):
         errors: dict[str, str] = {}
         if user_input is not None:
             team = _clean_slug(user_input[CONF_TEAM_SLUG])
+            team_name = user_input.get(
+                CONF_TEAM_NAME, ""
+            ).strip() or _default_team_name(team)
             if any(sub.unique_id == team for sub in entry.subentries.values()):
                 return self.async_abort(reason="already_configured")
             try:
@@ -264,7 +308,7 @@ class SvenskalagTeamSubentryFlow(ConfigSubentryFlow):
                 errors["base"] = "cannot_connect"
             else:
                 return self.async_create_entry(
-                    title=team,
+                    title=team_name,
                     data={CONF_TEAM_SLUG: team},
                     unique_id=team,
                 )

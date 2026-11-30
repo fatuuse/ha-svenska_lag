@@ -12,6 +12,7 @@ CONF_TOKEN: Final = "token"
 # Username/password (web login) auth
 CONF_DOMAIN: Final = "domain"
 CONF_TEAM_SLUG: Final = "team_slug"
+CONF_TEAM_NAME: Final = "team_name"
 CONF_USERNAME: Final = "username"
 CONF_PASSWORD: Final = "password"
 
