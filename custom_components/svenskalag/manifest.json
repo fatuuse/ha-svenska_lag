@@ -19,5 +19,5 @@
   "loggers": [
     "custom_components.svenskalag"
   ],
-  "version": "0.2.0"
+  "version": "0.2.1"
 }

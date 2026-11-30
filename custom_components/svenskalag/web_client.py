@@ -78,7 +78,7 @@ VOID_TAGS = frozenset(
 )
 
 _INIT_RE = re.compile(r"^\s*vm\.init\((.*)\)\s*;?\s*$", re.DOTALL)
-_SCRIPT_RE = re.compile(r"<script[^>]*>(.*?)</script>", re.DOTALL | re.IGNORECASE)
+_SCRIPT_RE = re.compile(r"<script\b[^>]*>(.*?)</script\s*>", re.DOTALL | re.IGNORECASE)
 
 
 class _PageParser(HTMLParser):
@@ -410,6 +410,11 @@ _MEMBER_TYPES_RE = re.compile(
     r"""["']?(?:memberTypeIds|memberTypes)["']?\s*:\s*\[([^\]]*)\]""",
     re.IGNORECASE,
 )
+# The presence page's real attendee records carry a single memberTypeId (int)
+# and isLeader/isPlayer booleans, not the memberTypeIds/memberTypes array
+# above. That array form is kept as a fallback in case another page uses it.
+_IS_LEADER_RE = re.compile(r"""["']?isLeader["']?\s*:\s*(true|false)""", re.IGNORECASE)
+_MEMBER_TYPE_ID_RE = re.compile(r"""["']?memberTypeId["']?\s*:\s*(\d+)""")
 _FIELD_NAME_RE = re.compile(r"""["']?([A-Za-z_]\w*)["']?\s*:""")
 # Member type ids from the activity page: 1 = Spelare, 2 = Ledare.
 LEADER_TYPE_ID = 2
@@ -472,6 +477,28 @@ def _entry_member_types(entry: str) -> set[int] | None:
     return {int(value) for value in ids}
 
 
+def _entry_is_leader(entry: str) -> bool | None:
+    """Whether one attending member is a leader (ledare), or None if unknown.
+
+    isLeader is used first, since it already matches the site's own
+    leader/player split and the real presence pages carry it. Falls back to
+    a single memberTypeId, then to the older memberTypeIds/memberTypes array
+    form, for pages that use a different shape.
+    """
+    is_leader_match = _IS_LEADER_RE.search(entry)
+    if is_leader_match:
+        return is_leader_match.group(1).lower() == "true"
+
+    type_id_match = _MEMBER_TYPE_ID_RE.search(entry)
+    if type_id_match:
+        return int(type_id_match.group(1)) == LEADER_TYPE_ID
+
+    member_types = _entry_member_types(entry)
+    if member_types is None:
+        return None
+    return LEADER_TYPE_ID in member_types
+
+
 def _parse_attendance_breakdown(html: str) -> dict[str, Any] | None:
     """Split the attending members into leaders and players.
 
@@ -497,8 +524,8 @@ def _parse_attendance_breakdown(html: str) -> dict[str, Any] | None:
             if entries
             else []
         )
-        types = [_entry_member_types(entry) for entry in entries]
-        if any(member_types is None for member_types in types):
+        leader_flags = [_entry_is_leader(entry) for entry in entries]
+        if any(flag is None for flag in leader_flags):
             return {
                 "total": len(entries),
                 "leaders": None,
@@ -506,11 +533,7 @@ def _parse_attendance_breakdown(html: str) -> dict[str, Any] | None:
                 "fields": fields,
             }
 
-        leaders = sum(
-            1
-            for member_types in types
-            if member_types and LEADER_TYPE_ID in member_types
-        )
+        leaders = sum(1 for flag in leader_flags if flag)
         return {
             "total": len(entries),
             "leaders": leaders,

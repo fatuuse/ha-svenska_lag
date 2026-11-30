@@ -75,16 +75,63 @@ def _to_event(activity: dict[str, Any]) -> CalendarEvent:
     )
 
 
+def _gathering_event(activity: dict[str, Any]) -> CalendarEvent | None:
+    """A separate event for the gathering (samling) before an activity, if one is set.
+
+    Runs from the gathering time to the activity's own start time. Skipped
+    for a cancelled or postponed activity, since there is nothing to gather
+    for, and whenever the gathering time is missing or not before the start.
+    """
+    gathering_at = activity["gathering_at"]
+    start = activity["start"]
+    if (
+        not gathering_at
+        or not start
+        or gathering_at >= start
+        or activity["cancelled"]
+        or activity["postponed"]
+    ):
+        return None
+
+    title = activity["title"] or activity["type"] or "Aktivitet"
+    lines = [f"Samling inför: {title}"]
+    if activity["gathering_location"]:
+        lines.append(f"Samlingsplats: {activity['gathering_location']}")
+    elif activity["location"]:
+        lines.append(f"Plats: {activity['location']}")
+
+    return CalendarEvent(
+        summary=f"Samling: {title}",
+        start=gathering_at,
+        end=start,
+        location=activity["gathering_location"] or activity["location"],
+        description="\n".join(lines),
+    )
+
+
+def _activity_events(activity: dict[str, Any]) -> list[CalendarEvent]:
+    """All calendar events for one activity: an optional gathering event, then the activity."""
+    gathering_event = _gathering_event(activity)
+    events = [gathering_event] if gathering_event else []
+    events.append(_to_event(activity))
+    return events
+
+
 class SvenskalagCalendar(SvenskalagEntity, CalendarEntity):
-    """All activities as calendar events."""
+    """All activities as calendar events, plus a separate event per gathering time."""
 
     @property
     def event(self) -> CalendarEvent | None:
         now = dt_util.now()
+        candidates: list[CalendarEvent] = []
         for activity in self.coordinator.data.activities:
             if activity["end"] and activity["end"] >= now:
-                return _to_event(activity)
-        return None
+                candidates.extend(_activity_events(activity))
+        upcoming = sorted(
+            (event for event in candidates if event.end >= now),
+            key=lambda event: event.start,
+        )
+        return upcoming[0] if upcoming else None
 
     async def async_get_events(
         self,
@@ -92,8 +139,13 @@ class SvenskalagCalendar(SvenskalagEntity, CalendarEntity):
         start_date: datetime,
         end_date: datetime,
     ) -> list[CalendarEvent]:
-        return [
-            _to_event(a)
-            for a in self.coordinator.data.activities
-            if a["start"] and start_date <= a["start"] < end_date
-        ]
+        events: list[CalendarEvent] = []
+        for activity in self.coordinator.data.activities:
+            if not activity["start"]:
+                continue
+            events.extend(
+                event
+                for event in _activity_events(activity)
+                if event.start and start_date <= event.start < end_date
+            )
+        return events
