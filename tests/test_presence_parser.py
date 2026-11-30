@@ -73,6 +73,15 @@ def test_no_scripts_returns_none():
     )
 
 
+def test_script_tag_with_junk_in_closing_tag_is_still_matched():
+    """Some sites emit a malformed closing tag like </script foo="bar">."""
+    html = (
+        '<html><head><script>var initData = {"attendingMembers": []};'
+        '</script foo="bar"></head><body></body></html>'
+    )
+    assert wc._parse_attending_count(html) == (0, ["attendingMembers"])
+
+
 def test_empty_array_returns_zero():
     html = _page('var initData = {"attendingMembers": []};')
     assert wc._parse_attending_count(html) == (0, ["attendingMembers"])
