@@ -1,0 +1,174 @@
+"""Tests for the default team-name generator in config_flow.py.
+
+Runs with pytest, or directly with: python3 tests/test_config_flow_naming.py
+Home Assistant is stubbed, since the real package is not installed in this
+test environment.
+"""
+
+from __future__ import annotations
+
+import pathlib
+import sys
+import types
+
+ROOT = pathlib.Path(__file__).resolve().parents[1]
+PKG_DIR = ROOT / "custom_components" / "svenskalag"
+
+
+def _install_ha_stubs() -> None:
+    if "homeassistant" in sys.modules:
+        return
+
+    ha = types.ModuleType("homeassistant")
+
+    config_entries = types.ModuleType("homeassistant.config_entries")
+
+    class ConfigEntry:
+        pass
+
+    class ConfigFlow:
+        def __init_subclass__(cls, **kwargs: object) -> None:
+            super().__init_subclass__()
+
+    class ConfigFlowResult(dict):
+        pass
+
+    class ConfigSubentryFlow:
+        pass
+
+    class OptionsFlow:
+        pass
+
+    class SubentryFlowResult(dict):
+        pass
+
+    config_entries.ConfigEntry = ConfigEntry
+    config_entries.ConfigFlow = ConfigFlow
+    config_entries.ConfigFlowResult = ConfigFlowResult
+    config_entries.ConfigSubentryFlow = ConfigSubentryFlow
+    config_entries.OptionsFlow = OptionsFlow
+    config_entries.SubentryFlowResult = SubentryFlowResult
+
+    core = types.ModuleType("homeassistant.core")
+    core.callback = lambda func: func
+
+    helpers = types.ModuleType("homeassistant.helpers")
+    aiohttp_client = types.ModuleType("homeassistant.helpers.aiohttp_client")
+    aiohttp_client.async_get_clientsession = lambda hass: None
+
+    util = types.ModuleType("homeassistant.util")
+    dt = types.ModuleType("homeassistant.util.dt")
+    dt.now = lambda: None
+
+    sys.modules.update(
+        {
+            "homeassistant": ha,
+            "homeassistant.config_entries": config_entries,
+            "homeassistant.core": core,
+            "homeassistant.helpers": helpers,
+            "homeassistant.helpers.aiohttp_client": aiohttp_client,
+            "homeassistant.util": util,
+            "homeassistant.util.dt": dt,
+        }
+    )
+
+    if "aiohttp" not in sys.modules:
+        aiohttp = types.ModuleType("aiohttp")
+        aiohttp.ClientError = type("ClientError", (Exception,), {})
+        aiohttp.ClientSession = object
+        sys.modules["aiohttp"] = aiohttp
+
+    if "voluptuous" not in sys.modules:
+        vol = types.ModuleType("voluptuous")
+
+        class Schema:
+            def __init__(self, *a, **k):
+                pass
+
+        vol.Schema = Schema
+        vol.Required = lambda key, **k: key
+        vol.Optional = lambda key, **k: key
+        vol.All = lambda *a: a
+        vol.Coerce = lambda typ: typ
+        vol.Range = lambda **k: k
+        sys.modules["voluptuous"] = vol
+
+
+def _load_config_flow():
+    _install_ha_stubs()
+
+    # Load the module without running the package's __init__.py (which
+    # needs a fuller Home Assistant install than this test stubs).
+    pkg = types.ModuleType("svenskalag")
+    pkg.__path__ = [str(PKG_DIR)]
+    sys.modules.setdefault("svenskalag", pkg)
+    from svenskalag import config_flow
+
+    return config_flow
+
+
+cf = _load_config_flow()
+
+
+def test_default_name_splits_repeated_sport_prefix() -> None:
+    """The real-world slug this feature was built for."""
+    assert (
+        cf._default_team_name("ingaroif-innebandy-innebandyp2015") == "Innebandy P2015"
+    )
+
+
+def test_default_name_with_different_sport_and_code() -> None:
+    assert cf._default_team_name("ingaroif-fotboll-fotbollf07") == "Fotboll F07"
+
+
+def test_default_name_prefix_with_no_suffix() -> None:
+    assert cf._default_team_name("club-innebandy-innebandy") == "Innebandy"
+
+
+def test_default_name_falls_back_without_shared_prefix() -> None:
+    assert cf._default_team_name("club-u13") == "U13"
+
+
+def test_default_name_single_segment() -> None:
+    assert cf._default_team_name("p2015") == "P2015"
+
+
+def test_default_name_empty_string() -> None:
+    assert cf._default_team_name("") == ""
+
+
+def test_clean_slug_strips_whitespace_and_slashes() -> None:
+    assert cf._clean_slug("  /ingaroif-innebandy-innebandyp2015/  ") == (
+        "ingaroif-innebandy-innebandyp2015"
+    )
+
+
+_TESTS = [
+    test_default_name_splits_repeated_sport_prefix,
+    test_default_name_with_different_sport_and_code,
+    test_default_name_prefix_with_no_suffix,
+    test_default_name_falls_back_without_shared_prefix,
+    test_default_name_single_segment,
+    test_default_name_empty_string,
+    test_clean_slug_strips_whitespace_and_slashes,
+]
+
+
+def _run() -> None:
+    failures = 0
+    for test in _TESTS:
+        try:
+            test()
+        except AssertionError as err:
+            failures += 1
+            print(f"FAIL {test.__name__}: {err}")
+        else:
+            print(f"PASS {test.__name__}")
+    total = len(_TESTS)
+    print(f"\n{total - failures}/{total} passed")
+    if failures:
+        sys.exit(1)
+
+
+if __name__ == "__main__":
+    _run()

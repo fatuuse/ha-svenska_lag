@@ -13,13 +13,11 @@ spec = importlib.util.spec_from_file_location(
 ap = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(ap)
 
-SMS_TEXT = (
-    '<p class="m-0 font-bold">158 gratis-SMS från Comviq kvar i november + 0 köpta SMS</p>'
-)
+SMS_TEXT = '<p class="m-0 font-bold">158 gratis-SMS från Comviq kvar i november + 0 köpta SMS</p>'
 DATA = (
     "<script>kit.start(app, element, {data:[null,null,"
     '{type:"data",data:{userInfo:{isAuthenticated:true,isAdmin:true},'
-    "siteData:{myPagesMenu:{children:[{firstName:\"X\"}],expiredInvoices:0,pendingInvites:5,visibility:{}}}}},"
+    'siteData:{myPagesMenu:{children:[{firstName:"X"}],expiredInvoices:0,pendingInvites:5,visibility:{}}}}},'
     '{type:"data",data:{systemNavigationCounters:{likelyDuplicatesCount:0,newApplicationCount:7,'
     "criminalRecordsCount:103}}}]})</script>"
 )
@@ -57,12 +55,19 @@ def test_bought_sms_are_read():
 
 
 def test_authenticated_page_without_any_numbers_returns_none():
-    assert ap.parse_admin_page("<script>{userInfo:{isAuthenticated:true}}</script>") is None
+    assert (
+        ap.parse_admin_page("<script>{userInfo:{isAuthenticated:true}}</script>")
+        is None
+    )
 
 
 if __name__ == "__main__":
     failures = 0
-    tests = [(n, f) for n, f in sorted(globals().items()) if n.startswith("test_") and callable(f)]
+    tests = [
+        (n, f)
+        for n, f in sorted(globals().items())
+        if n.startswith("test_") and callable(f)
+    ]
     for name, fn in tests:
         try:
             fn()

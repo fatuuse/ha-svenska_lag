@@ -322,6 +322,45 @@ def test_breakdown_missing_field_returns_none():
     assert wc._parse_attendance_breakdown(_page("var x = {other: [1, 2]};")) is None
 
 
+def test_breakdown_reads_is_leader_boolean():
+    """Real presence pages carry isLeader/isPlayer booleans, not memberTypeIds."""
+    html = _page(
+        "var initData = {attendingMembers: ["
+        "{id: 1, isLeader: false, isPlayer: true}, "
+        "{id: 2, isLeader: true, isPlayer: false}, "
+        "{id: 3, isLeader: false, isPlayer: true}"
+        "]};"
+    )
+    result = wc._parse_attendance_breakdown(html)
+    assert result["total"] == 3
+    assert result["leaders"] == 1
+    assert result["players"] == 2
+
+
+def test_breakdown_reads_single_member_type_id():
+    """Real presence pages carry a single memberTypeId, not a memberTypeIds array."""
+    html = _page(
+        "var initData = {attendingMembers: ["
+        "{id: 1, memberTypeId: 1}, "
+        "{id: 2, memberTypeId: 2}"
+        "]};"
+    )
+    result = wc._parse_attendance_breakdown(html)
+    assert result["leaders"] == 1
+    assert result["players"] == 1
+
+
+def test_breakdown_is_leader_boolean_takes_priority_over_type_id():
+    html = _page(
+        "var initData = {attendingMembers: ["
+        "{id: 1, memberTypeId: 2, isLeader: false}"
+        "]};"
+    )
+    result = wc._parse_attendance_breakdown(html)
+    assert result["leaders"] == 0
+    assert result["players"] == 1
+
+
 def test_breakdown_handles_commas_and_escaped_quotes_in_strings():
     html = _page(
         'var initData = {attendingMembers: [{id: 1, name: "Andersson, Anna", memberTypeIds: [1]}, '

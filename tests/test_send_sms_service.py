@@ -24,46 +24,93 @@ def _install_ha_stubs():
     ha = types.ModuleType("homeassistant")
 
     config_entries = types.ModuleType("homeassistant.config_entries")
-    class ConfigEntry:  # noqa: D401 - minimal stand-in
+
+    class ConfigEntry:
         pass
+
     config_entries.ConfigEntry = ConfigEntry
 
     const = types.ModuleType("homeassistant.const")
+
     class Platform:
-        SENSOR = "sensor"; BINARY_SENSOR = "binary_sensor"; BUTTON = "button"; CALENDAR = "calendar"
+        SENSOR = "sensor"
+        BINARY_SENSOR = "binary_sensor"
+        BUTTON = "button"
+        CALENDAR = "calendar"
+
     const.Platform = Platform
 
     core = types.ModuleType("homeassistant.core")
+
     class ServiceCall:
         def __init__(self, data, user_id=None):
             self.data = data
             self.context = types.SimpleNamespace(user_id=user_id)
+
     class HomeAssistant:
         pass
+
     core.ServiceCall = ServiceCall
     core.HomeAssistant = HomeAssistant
 
     exceptions = types.ModuleType("homeassistant.exceptions")
+
     class HomeAssistantError(Exception):
         pass
+
     class ServiceValidationError(HomeAssistantError):
         pass
+
     class ConfigEntryError(HomeAssistantError):
         pass
+
+    class ConfigEntryAuthFailed(HomeAssistantError):
+        pass
+
     exceptions.HomeAssistantError = HomeAssistantError
     exceptions.ServiceValidationError = ServiceValidationError
     exceptions.ConfigEntryError = ConfigEntryError
+    exceptions.ConfigEntryAuthFailed = ConfigEntryAuthFailed
 
     helpers = types.ModuleType("homeassistant.helpers")
     cv = types.ModuleType("homeassistant.helpers.config_validation")
     cv.string = str
     cv.boolean = bool
+    cv.config_entry_only_config_schema = lambda domain: dict
     dr_mod = types.ModuleType("homeassistant.helpers.device_registry")
     dr_mod.async_get = lambda hass: None
     aiohttp_client = types.ModuleType("homeassistant.helpers.aiohttp_client")
     aiohttp_client.async_get_clientsession = lambda hass: None
     typing_mod = types.ModuleType("homeassistant.helpers.typing")
     typing_mod.ConfigType = dict
+
+    issue_registry = types.ModuleType("homeassistant.helpers.issue_registry")
+
+    class IssueSeverity:
+        ERROR = "error"
+        WARNING = "warning"
+
+    issue_registry.IssueSeverity = IssueSeverity
+    issue_registry.async_create_issue = lambda *a, **k: None
+
+    update_coordinator = types.ModuleType("homeassistant.helpers.update_coordinator")
+
+    class UpdateFailed(HomeAssistantError):
+        pass
+
+    class DataUpdateCoordinator:
+        def __class_getitem__(cls, item):
+            return cls
+
+        def __init__(
+            self, hass, logger, *, config_entry=None, name=None, update_interval=None
+        ):
+            self.hass = hass
+            self.config_entry = config_entry
+            self.update_interval = update_interval
+
+    update_coordinator.UpdateFailed = UpdateFailed
+    update_coordinator.DataUpdateCoordinator = DataUpdateCoordinator
 
     util = types.ModuleType("homeassistant.util")
     dt = types.ModuleType("homeassistant.util.dt")
@@ -72,20 +119,51 @@ def _install_ha_stubs():
     dt.parse_datetime = lambda v: None
     util.dt = dt
 
-    sys.modules.update({
-        "homeassistant": ha,
-        "homeassistant.config_entries": config_entries,
-        "homeassistant.const": const,
-        "homeassistant.core": core,
-        "homeassistant.exceptions": exceptions,
-        "homeassistant.helpers": helpers,
-        "homeassistant.helpers.config_validation": cv,
-        "homeassistant.helpers.device_registry": dr_mod,
-        "homeassistant.helpers.aiohttp_client": aiohttp_client,
-        "homeassistant.helpers.typing": typing_mod,
-        "homeassistant.util": util,
-        "homeassistant.util.dt": dt,
-    })
+    components = types.ModuleType("homeassistant.components")
+    recorder = types.ModuleType("homeassistant.components.recorder")
+    recorder_models = types.ModuleType("homeassistant.components.recorder.models")
+
+    class StatisticData(dict):
+        def __init__(self, **kwargs):
+            super().__init__(**kwargs)
+
+    class StatisticMetaData(dict):
+        def __init__(self, **kwargs):
+            super().__init__(**kwargs)
+
+    class StatisticMeanType:
+        ARITHMETIC = "arithmetic"
+
+    recorder_models.StatisticData = StatisticData
+    recorder_models.StatisticMetaData = StatisticMetaData
+    recorder_models.StatisticMeanType = StatisticMeanType
+    recorder_statistics = types.ModuleType(
+        "homeassistant.components.recorder.statistics"
+    )
+    recorder_statistics.async_add_external_statistics = lambda *a, **k: None
+
+    sys.modules.update(
+        {
+            "homeassistant": ha,
+            "homeassistant.config_entries": config_entries,
+            "homeassistant.const": const,
+            "homeassistant.core": core,
+            "homeassistant.exceptions": exceptions,
+            "homeassistant.helpers": helpers,
+            "homeassistant.helpers.config_validation": cv,
+            "homeassistant.helpers.device_registry": dr_mod,
+            "homeassistant.helpers.aiohttp_client": aiohttp_client,
+            "homeassistant.helpers.typing": typing_mod,
+            "homeassistant.helpers.issue_registry": issue_registry,
+            "homeassistant.helpers.update_coordinator": update_coordinator,
+            "homeassistant.util": util,
+            "homeassistant.util.dt": dt,
+            "homeassistant.components": components,
+            "homeassistant.components.recorder": recorder,
+            "homeassistant.components.recorder.models": recorder_models,
+            "homeassistant.components.recorder.statistics": recorder_statistics,
+        }
+    )
 
     # aiohttp stub, same as the other test files use
     if "aiohttp" not in sys.modules:
@@ -98,8 +176,11 @@ def _install_ha_stubs():
 
     if "voluptuous" not in sys.modules:
         vol = types.ModuleType("voluptuous")
+
         class Schema:
-            def __init__(self, *a, **k): pass
+            def __init__(self, *a, **k):
+                pass
+
         vol.Schema = Schema
         vol.Required = lambda key: key
         vol.In = lambda choices: choices
@@ -115,7 +196,7 @@ pkg = types.ModuleType("svenskalag")
 pkg.__path__ = [str(PKG)]
 sys.modules.setdefault("svenskalag", pkg)
 
-import svenskalag.__init__ as integration  # noqa: E402
+import svenskalag.__init__ as integration
 
 
 class FakeAuth:
@@ -221,6 +302,7 @@ def test_admin_confirmed_known_device_but_non_admin_capable_api_is_refused():
     class FakeCoordinator:
         stats_key = "team1"
         team_slug = "team1"
+
         class api:
             supports_admin = False
 
@@ -242,8 +324,10 @@ def test_admin_confirmed_known_device_but_non_admin_capable_api_is_refused():
 def test_admin_confirmed_reaches_the_unimplemented_send_and_wraps_the_error():
     class FakeApi:
         supports_admin = True
+
         async def async_send_sms(self, recipient_type, message):
             from svenskalag.api import SvenskalagError
+
             raise SvenskalagError("not implemented yet")
 
     class FakeCoordinator:
@@ -268,7 +352,11 @@ def test_admin_confirmed_reaches_the_unimplemented_send_and_wraps_the_error():
 
 if __name__ == "__main__":
     failures = 0
-    tests = [(n, f) for n, f in sorted(globals().items()) if n.startswith("test_") and callable(f)]
+    tests = [
+        (n, f)
+        for n, f in sorted(globals().items())
+        if n.startswith("test_") and callable(f)
+    ]
     for name, fn in tests:
         try:
             fn()
