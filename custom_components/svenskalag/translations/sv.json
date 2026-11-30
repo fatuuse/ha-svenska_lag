@@ -37,7 +37,11 @@
         "title": "Lägg till första laget",
         "description": "Ange lagets slug från adressen, till exempel ingaroif-innebandy-innebandyp2015. Inloggningen kontrolleras mot laget.",
         "data": {
-          "team_slug": "Lagets slug"
+          "team_slug": "Lagets slug",
+          "team_name": "Visningsnamn (valfritt)"
+        },
+        "data_description": {
+          "team_name": "Visas i stället för sluggen i Home Assistant. Lämna tomt för ett namn som gissas från sluggen, till exempel \"Innebandy P2015\" från \"ingaroif-innebandy-innebandyp2015\"."
         }
       }
     },
@@ -61,7 +65,11 @@
           "title": "Lägg till lag",
           "description": "Ange lagets slug från adressen, till exempel ingaroif-innebandy-innebandyp2015.",
           "data": {
-            "team_slug": "Lagets slug"
+            "team_slug": "Lagets slug",
+            "team_name": "Visningsnamn (valfritt)"
+          },
+          "data_description": {
+            "team_name": "Visas i stället för sluggen i Home Assistant. Lämna tomt för ett namn som gissas från sluggen, till exempel \"Innebandy P2015\" från \"ingaroif-innebandy-innebandyp2015\"."
           }
         }
       },
