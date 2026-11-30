@@ -1,26 +1,38 @@
 name: Release
+
 on:
   release:
     types: [published]
+  workflow_call:
+    inputs:
+      tag:
+        description: Tag to build the release zip for
+        required: true
+        type: string
 
 permissions:
   contents: write
 
 jobs:
   release:
-    name: Release ${{ steps.component_info.outputs.comp_name }}
+    name: Build and upload release zip
     runs-on: ubuntu-latest
+    env:
+      # inputs.tag is set when called from tag.yml; the release event sets the tag otherwise.
+      RELEASE_TAG: ${{ inputs.tag || github.event.release.tag_name }}
     steps:
       - name: Checkout code
-        uses: actions/checkout@v7
+        uses: actions/checkout@v6
         with:
-          ref: ${{ github.event.release.tag_name }}
+          ref: ${{ env.RELEASE_TAG }}
 
       - name: Detect component from folder structure
         id: component_info
         run: |
-          python3 -c '
-          import glob, os, sys
+          python3 - <<'PY'
+          import glob
+          import os
+          import sys
 
           dirs = sorted(p for p in glob.glob("custom_components/*") if os.path.isdir(p))
           if len(dirs) != 1:
@@ -29,26 +41,26 @@ jobs:
 
           comp_dir = dirs[0]
           comp_name = os.path.basename(comp_dir)
-          manifest_path = os.path.join(comp_dir, "manifest.json")
-          zip_name = f"{comp_name}.zip"
 
           with open(os.environ["GITHUB_OUTPUT"], "a", encoding="utf-8") as out:
               out.write(f"comp_name={comp_name}\n")
               out.write(f"comp_dir={comp_dir}\n")
-              out.write(f"manifest_path={manifest_path}\n")
-              out.write(f"zip_name={zip_name}\n")
-          '
+              out.write(f"manifest_path={comp_dir}/manifest.json\n")
+              out.write(f"zip_name={comp_name}.zip\n")
+          PY
 
       - name: Verify manifest version matches release tag
         env:
-          RELEASE_TAG: ${{ github.event.release.tag_name }}
           MANIFEST_PATH: ${{ steps.component_info.outputs.manifest_path }}
         run: |
-          python3 -c '
-          import json, os, sys
+          python3 - <<'PY'
+          import json
+          import os
+          import sys
 
           manifest_path = os.environ["MANIFEST_PATH"]
-          tag = os.environ["RELEASE_TAG"].lstrip("v")
+          release_tag = os.environ["RELEASE_TAG"]
+          tag = release_tag.lstrip("v")
 
           if not os.path.isfile(manifest_path):
               print(f"Manifest not found at {manifest_path}", file=sys.stderr)
@@ -58,22 +70,13 @@ jobs:
               data = json.load(f)
 
           raw_version = str(data.get("version", ""))
-          manifest_version = raw_version.lstrip("v")
-          print(f"Release tag: {os.environ[\"RELEASE_TAG\"]} (normalized: {tag})")
+          print(f"Release tag: {release_tag} (normalized: {tag})")
           print(f"{manifest_path} version: {raw_version}")
 
-          if manifest_version != tag:
-              print(
-                  f"Mismatch: {manifest_path} has version {raw_version}, "
-                  f"but release tag is {os.environ[\"RELEASE_TAG\"]}",
-                  file=sys.stderr,
-              )
+          if raw_version.lstrip("v") != tag:
+              print(f"Mismatch: manifest has version {raw_version}, but release tag is {release_tag}", file=sys.stderr)
               sys.exit(1)
-          '
-
-      - name: Get version from tag
-        id: get_version
-        run: echo "version=${{ github.event.release.tag_name }}" >> "$GITHUB_OUTPUT"
+          PY
 
       - name: Create zip file
         env:
@@ -81,9 +84,11 @@ jobs:
           ZIP_NAME: ${{ steps.component_info.outputs.zip_name }}
         run: |
           cd "$COMPONENT_DIR"
-          zip -r "$ZIP_NAME" .
+          zip -r "$ZIP_NAME" . -x "__pycache__/*" "*/__pycache__/*"
 
       - name: Upload zip to release
         uses: softprops/action-gh-release@v3
         with:
+          tag_name: ${{ env.RELEASE_TAG }}
+          generate_release_notes: true
           files: ${{ steps.component_info.outputs.comp_dir }}/${{ steps.component_info.outputs.zip_name }}

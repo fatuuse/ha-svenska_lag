@@ -1,0 +1,82 @@
+name: Tag
+
+# Creates the tag v<version> from custom_components/<domain>/manifest.json when the version
+# is new, then calls release.yml to build the zip and publish the release.
+# (A tag or release made with GITHUB_TOKEN does not start other workflows by itself.)
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - "custom_components/*/manifest.json"
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  tag:
+    name: Tag from manifest version
+    runs-on: ubuntu-latest
+    outputs:
+      tag: ${{ steps.version.outputs.tag }}
+      created: ${{ steps.create.outputs.created }}
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v6
+        with:
+          fetch-depth: 0
+
+      - name: Read version from manifest
+        id: version
+        run: |
+          python3 - <<'PY'
+          import glob
+          import json
+          import os
+          import re
+          import sys
+
+          manifests = glob.glob("custom_components/*/manifest.json")
+          if len(manifests) != 1:
+              print(f"Expected exactly 1 manifest.json, found: {manifests}", file=sys.stderr)
+              sys.exit(1)
+
+          with open(manifests[0], encoding="utf-8") as f:
+              version = str(json.load(f).get("version", "")).lstrip("v")
+
+          if not re.fullmatch(r"\d+\.\d+\.\d+", version):
+              print(f"Version must be major.minor.patch, got: {version!r}", file=sys.stderr)
+              sys.exit(1)
+
+          print(f"Manifest version: {version}")
+          with open(os.environ["GITHUB_OUTPUT"], "a", encoding="utf-8") as out:
+              out.write(f"tag=v{version}\n")
+          PY
+
+      - name: Create tag if it does not exist
+        id: create
+        env:
+          TAG: ${{ steps.version.outputs.tag }}
+        run: |
+          if git rev-parse -q --verify "refs/tags/$TAG" >/dev/null; then
+            echo "Tag $TAG already exists, nothing to do."
+            echo "created=false" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git tag -a "$TAG" -m "Release $TAG"
+          git push origin "refs/tags/$TAG"
+          echo "Created tag $TAG"
+          echo "created=true" >> "$GITHUB_OUTPUT"
+
+  release:
+    name: Build and publish release
+    needs: tag
+    if: needs.tag.outputs.created == 'true'
+    permissions:
+      contents: write
+    uses: ./.github/workflows/release.yml
+    with:
+      tag: ${{ needs.tag.outputs.tag }}
