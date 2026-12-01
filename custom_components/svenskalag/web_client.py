@@ -12,6 +12,7 @@ changes.
 
 from __future__ import annotations
 
+import html
 import json
 import logging
 import re
@@ -420,6 +421,11 @@ _MEMBER_TYPE_ID_RE = re.compile(r"""["']?memberTypeId["']?\s*:\s*(\d+)""")
 _FIELD_NAME_RE = re.compile(r"""["']?([A-Za-z_]\w*)["']?\s*:""")
 # Member type ids from the activity page: 1 = Spelare, 2 = Ledare.
 LEADER_TYPE_ID = 2
+PLAYER_TYPE_ID = 1
+# Member type id on the "Nytt SMS" page's recipients: 4 = a player's own
+# guardian (always nested inside that player's "guardians" list, never a
+# top-level recipient on its own). Confirmed against real site traffic.
+GUARDIAN_TYPE_ID = 4
 
 
 def _split_top_level(text: str) -> list[str]:
@@ -464,6 +470,158 @@ def _split_top_level(text: str) -> list[str]:
 
     entries.append("".join(current))
     return [entry.strip() for entry in entries if entry.strip()]
+
+
+def _extract_int_field(entry: str, key: str) -> int | None:
+    """Return the integer value of `key:<n>` in a JS object literal entry."""
+    match = re.search(rf"""["']?{re.escape(key)}["']?\s*:\s*(-?\d+)""", entry)
+    return int(match.group(1)) if match else None
+
+
+def _extract_string_field(entry: str, key: str) -> str | None:
+    """Return the decoded value of `key:"..."` (or `key:'...'`) in entry."""
+    match = re.search(
+        rf"""["']?{re.escape(key)}["']?\s*:\s*(["'])((?:\\.|(?!\1).)*)\1""", entry
+    )
+    return html.unescape(match.group(2)) if match else None
+
+
+def _extract_bracket_field(
+    entry: str, key: str, opening: str = "[", closing: str = "]"
+) -> str | None:
+    """Return the inner body of `key:[...]` (or `key:{...}`) in entry, or None."""
+    match = re.search(
+        rf"""["']?{re.escape(key)}["']?\s*:\s*{re.escape(opening)}""", entry
+    )
+    if not match:
+        return None
+    start = match.end() - 1
+    end = _find_matching_bracket(entry, start, opening, closing)
+    if end is None:
+        return None
+    return entry[start + 1 : end]
+
+
+def _parse_sms_recipients(entries_text: str) -> list[dict[str, Any]]:
+    """Parse one role/team's recipients array body from the "Nytt SMS" page.
+
+    Returns a list of {"user_id": int, "member_type_id": int,
+    "guardian_ids": list[int]}. Field meanings confirmed against real site
+    traffic: memberTypeId is 1 for a player, 2 for a leader; a player's own
+    nested "guardians" list holds that player's guardians (memberTypeId 4),
+    which never appear as their own top-level recipient entries.
+    """
+    recipients: list[dict[str, Any]] = []
+    for entry in _split_top_level(entries_text):
+        user_id = _extract_int_field(entry, "userId")
+        member_type_id = _extract_int_field(entry, "memberTypeId")
+        if user_id is None or member_type_id is None:
+            continue
+        guardian_ids: list[int] = []
+        guardians_body = _extract_bracket_field(entry, "guardians")
+        if guardians_body:
+            for guardian_entry in _split_top_level(guardians_body):
+                guardian_id = _extract_int_field(guardian_entry, "userId")
+                if guardian_id is not None:
+                    guardian_ids.append(guardian_id)
+        recipients.append(
+            {
+                "user_id": user_id,
+                "member_type_id": member_type_id,
+                "guardian_ids": guardian_ids,
+            }
+        )
+    return recipients
+
+
+def _parse_sms_roster(
+    html: str, team_id: int
+) -> dict[str, list[dict[str, Any]]] | None:
+    """Return one team's SMS recipients from the "Nytt SMS" page.
+
+    Returns {"players": [...], "leaders": [...]}, each entry
+    {"user_id": int, "guardian_ids": list[int]} (always [] for a leader).
+    Returns None if the page carries no roleItems payload at all (site
+    format changed, or the admin lacks rights to send SMS).
+    """
+    start = html.find("roleItems:")
+    if start == -1:
+        return None
+    start += len("roleItems:")
+    while start < len(html) and html[start] != "[":
+        start += 1
+    end = _find_matching_bracket(html, start)
+    if end is None:
+        return None
+    roles_body = html[start + 1 : end]
+
+    players: dict[int, list[int]] = {}
+    leaders: set[int] = set()
+    for role_entry in _split_top_level(roles_body):
+        teams_body = _extract_bracket_field(role_entry, "teams")
+        if not teams_body:
+            continue
+        for team_entry in _split_top_level(teams_body):
+            if _extract_int_field(team_entry, "id") != team_id:
+                continue
+            recipients_body = _extract_bracket_field(team_entry, "recipients")
+            if not recipients_body:
+                continue
+            for recipient in _parse_sms_recipients(recipients_body):
+                if recipient["member_type_id"] == PLAYER_TYPE_ID:
+                    players.setdefault(recipient["user_id"], recipient["guardian_ids"])
+                elif recipient["member_type_id"] == LEADER_TYPE_ID:
+                    leaders.add(recipient["user_id"])
+
+    return {
+        "players": [
+            {"user_id": uid, "guardian_ids": gids} for uid, gids in players.items()
+        ],
+        "leaders": [{"user_id": uid, "guardian_ids": []} for uid in leaders],
+    }
+
+
+def _parse_club_teams(html_text: str) -> list[dict[str, Any]] | None:
+    """Return every team in the club from the "Nytt SMS" page's team switcher.
+
+    The page embeds a club-wide "optGroups" list (grouped by sport/section)
+    for its own team-switcher dropdown, covering every team in the club, not
+    just the one the page was loaded under. Returns a flat list across every
+    group: [{"slug": str, "name": str, "team_id": int,
+    "members_count": int | None}, ...]. None if the page carries no such
+    data at all (site format changed, or the login lacks admin rights).
+    """
+    start = html_text.find("optGroups:")
+    if start == -1:
+        return None
+    start += len("optGroups:")
+    while start < len(html_text) and html_text[start] != "[":
+        start += 1
+    end = _find_matching_bracket(html_text, start)
+    if end is None:
+        return None
+    groups_body = html_text[start + 1 : end]
+
+    teams: list[dict[str, Any]] = []
+    for group_entry in _split_top_level(groups_body):
+        items_body = _extract_bracket_field(group_entry, "items")
+        if not items_body:
+            continue
+        for item in _split_top_level(items_body):
+            slug = _extract_string_field(item, "identifier")
+            name = _extract_string_field(item, "text")
+            team_id = _extract_int_field(item, "value")
+            if slug is None or name is None or team_id is None:
+                continue
+            teams.append(
+                {
+                    "slug": slug,
+                    "name": name,
+                    "team_id": team_id,
+                    "members_count": _extract_int_field(item, "membersCount"),
+                }
+            )
+    return teams
 
 
 def _entry_member_types(entry: str) -> set[int] | None:
@@ -572,6 +730,85 @@ def _summarize_invites(rows: list[dict[str, Any]]) -> dict[str, Any]:
         "reminders": reminders,
         "plannedAt": planned[0]["date"] if planned else None,
     }
+
+
+_NEWS_URL_RE = re.compile(r"/nyheter/(\d+)/([^/?#]+)")
+
+
+def _extract_meta_content(html_text: str, property_name: str) -> str | None:
+    """Return the decoded content of <meta property="property_name" content="..."/>."""
+    match = re.search(
+        rf"""<meta property=["']{re.escape(property_name)}["'] content=["']([^"']*)["']""",
+        html_text,
+    )
+    return html.unescape(match.group(1)) if match else None
+
+
+def _parse_latest_news(final_url: str, html_text: str) -> dict[str, Any] | None:
+    """Parse the article "/nyheter" redirects to into id/title/teaser/url.
+
+    GET .../nyheter redirects straight to the latest article, so final_url
+    (the URL after following that redirect) carries the article's id and
+    slug. Returns None if final_url is not a news article (no news yet, or
+    the site's redirect behaviour changed).
+    """
+    match = _NEWS_URL_RE.search(final_url)
+    if not match:
+        return None
+    return {
+        "id": int(match.group(1)),
+        "title": _extract_meta_content(html_text, "og:title"),
+        "teaser": _extract_meta_content(html_text, "og:description"),
+        "url": final_url,
+    }
+
+
+_TEAM_STATS_ROW_RE = re.compile(
+    r'<tr>\s*<td[^>]*class="text-narrow"[^>]*>(?P<season>.*?)</td>\s*'
+    r"<td>(?P<played>\d+)</td>\s*"
+    r'<td class="hidden-sm">(?P<wins>\d+)</td>\s*'
+    r'<td class="hidden-sm">(?P<draws>\d+)</td>\s*'
+    r'<td class="hidden-sm">(?P<losses>\d+)</td>\s*'
+    r'<td[^>]*class="hidden-sm">(?P<overtime_wins>\d+)</td>\s*'
+    r"<td>(?P<goal_diff>[^<]*)</td>\s*"
+    r"<td>(?P<points>[^<]*)</td>\s*"
+    r"</tr>",
+    re.DOTALL,
+)
+_TAG_RE = re.compile(r"<[^>]+>")
+
+
+def _parse_team_stats(html_text: str) -> list[dict[str, Any]] | None:
+    """Parse the "Lagstatistik" table on .../statistik/lag into one row per season.
+
+    Each row: {"season": str, "played": int, "wins": int, "draws": int,
+    "losses": int, "overtime_wins": int, "goal_diff": str, "points": int | None}.
+    "points" is None for "-", shown before any games have points (e.g. a
+    season that has not started). The table lists the current/latest season
+    first, same order as shown on the page. None if the table is missing
+    entirely (site format changed, or this team has no stats page).
+    """
+    rows = list(_TEAM_STATS_ROW_RE.finditer(html_text))
+    if not rows:
+        return None
+
+    result: list[dict[str, Any]] = []
+    for row in rows:
+        season = html.unescape(_TAG_RE.sub("", row.group("season"))).strip()
+        points_text = row.group("points").strip()
+        result.append(
+            {
+                "season": season,
+                "played": int(row.group("played")),
+                "wins": int(row.group("wins")),
+                "draws": int(row.group("draws")),
+                "losses": int(row.group("losses")),
+                "overtime_wins": int(row.group("overtime_wins")),
+                "goal_diff": row.group("goal_diff").strip(),
+                "points": int(points_text) if points_text.isdigit() else None,
+            }
+        )
+    return result
 
 
 class SvenskalagWebClient:
@@ -767,22 +1004,131 @@ class SvenskalagWebClient:
             )
         return count, breakdown
 
+    async def _async_post_json(
+        self, url: str, payload: dict[str, Any]
+    ) -> dict[str, Any]:
+        """POST a JSON body and return the parsed JSON response body."""
+        timeout = aiohttp.ClientTimeout(total=30)
+        started = time.monotonic()
+        try:
+            async with self._session.post(url, json=payload, timeout=timeout) as resp:
+                text = await resp.text()
+                _LOGGER.debug(
+                    "POST %s -> %s, %d bytes, %.0f ms",
+                    url,
+                    resp.status,
+                    len(text),
+                    (time.monotonic() - started) * 1000,
+                )
+                if resp.status >= 400:
+                    raise SvenskalagError(f"HTTP {resp.status} från {url}")
+                try:
+                    return json.loads(text) if text else {}
+                except ValueError as err:
+                    raise SvenskalagError(f"Svaret från {url} var inte JSON") from err
+        except SvenskalagError:
+            raise
+        except (aiohttp.ClientError, TimeoutError) as err:
+            raise SvenskalagError(f"Anropet till {url} misslyckades: {err}") from err
+
+    async def _async_send_sms_payload(
+        self,
+        *,
+        message: str,
+        sender_no: str,
+        user_ids: list[int],
+        include_guardians: bool,
+        guardian_ids_by_user: dict[str, list[int]],
+        guardians_only_user_ids: list[int],
+    ) -> None:
+        """POST the confirmed messaging/sms/send payload shape.
+
+        Confirmed against real site traffic (captured browser requests):
+        POST /api/v1/<team>/messaging/sms/send with a JSON body of exactly
+        these fields; a successful send responds {"success": true}.
+        """
+        url = f"https://{self._domain}/api/v1/{self._team_slug}/messaging/sms/send"
+        payload = {
+            "smsContent": message,
+            "smsSenderNo": sender_no,
+            "userIds": user_ids,
+            "includeGuardians": include_guardians,
+            "guardianIdsByUser": guardian_ids_by_user,
+            "guardiansOnlyUserIds": guardians_only_user_ids,
+            "preselected": False,
+        }
+        result = await self._async_post_json(url, payload)
+        if not isinstance(result, dict) or not result.get("success"):
+            raise SvenskalagError(f"SMS-sändning misslyckades: {result}")
+
+    async def _async_fetch_sms_roster(
+        self, team_id: int
+    ) -> dict[str, list[dict[str, Any]]] | None:
+        """Fetch the "Nytt SMS" page and parse this team's recipients from it."""
+        _, html = await self._fetch(self._url("sms/skicka"))
+        return _parse_sms_roster(html, team_id)
+
     async def async_send_sms(
-        self, recipient_type: SmsRecipientType, message: str
+        self,
+        recipient_type: SmsRecipientType,
+        message: str,
+        *,
+        team_id: int,
+        sender_no: str,
     ) -> None:
         """Send an SMS to one recipient group (players, leaders or guardians).
 
-        NOT YET IMPLEMENTED. The send endpoint itself is known
-        (POST /api/v1/<team>/messaging/sms/send with userIds and
-        guardianIdsByUser), but how the site maps "players", "leaders" and
-        "guardians" to member ids is not yet confirmed. Calling this always
-        fails until that mapping is known, so the permission and validation
-        checks around it can be built and tested before the send itself is
-        wired up.
+        team_id is the team's numeric site id (not the slug) — the same
+        value already read per activity as "team_id" during calendar
+        scraping. sender_no is the sender's own verified mobile number, as
+        shown in a dropdown on the site's own SMS page; this integration has
+        no way to look that up yet, so the caller must supply it.
+
+        Recipient mapping, confirmed against real site traffic (including a
+        live test send during development):
+        - players / leaders: sent directly to their own userId, no
+          guardians involved.
+        - guardians: sent to each player's own userId *and* their
+          guardians' userIds together (includeGuardians=true with
+          guardianIdsByUser filled in) — a live send confirmed this reaches
+          both the player and their guardians. Reaching only the guardians,
+          without also notifying the player (the guardiansOnlyUserIds
+          field), was not exercised by that test and is not used here.
         """
-        raise SvenskalagError(
-            "SMS-sändning är inte implementerad ännu: mappningen från mottagartyp "
-            "till medlems-id:n på sajten är inte bekräftad."
+        roster = await self._async_fetch_sms_roster(team_id)
+        if roster is None:
+            raise SvenskalagError(
+                "Kunde inte läsa medlemslistan på SMS-sidan "
+                "(sidans format kan ha ändrats, eller kontot saknar rättighet)."
+            )
+
+        guardian_ids_by_user: dict[str, list[int]] = {}
+        if recipient_type is SmsRecipientType.PLAYERS:
+            user_ids = [player["user_id"] for player in roster["players"]]
+        elif recipient_type is SmsRecipientType.LEADERS:
+            user_ids = [leader["user_id"] for leader in roster["leaders"]]
+        elif recipient_type is SmsRecipientType.GUARDIANS:
+            players_with_guardians = [
+                player for player in roster["players"] if player["guardian_ids"]
+            ]
+            user_ids = [player["user_id"] for player in players_with_guardians]
+            guardian_ids_by_user = {
+                str(player["user_id"]): player["guardian_ids"]
+                for player in players_with_guardians
+            }
+        else:
+            raise SvenskalagError(f"Okänd mottagartyp: {recipient_type}")
+
+        if not user_ids:
+            raise SvenskalagError("Ingen mottagare hittades för den valda gruppen.")
+
+        await self._async_send_sms_payload(
+            message=message,
+            sender_no=sender_no,
+            user_ids=user_ids,
+            include_guardians=recipient_type is SmsRecipientType.GUARDIANS,
+            guardian_ids_by_user=guardian_ids_by_user,
+            guardians_only_user_ids=[],
         )
 
     async def _async_fetch_admin(self, report: dict[str, Any]) -> dict[str, Any] | None:
@@ -798,6 +1144,49 @@ class SvenskalagWebClient:
         report["admin"] = admin if admin is not None else {"parsed": False}
         _LOGGER.debug("Admin numbers: %s", report["admin"])
         return admin
+
+    async def async_get_latest_news(self) -> dict[str, Any] | None:
+        """Return the team's latest news article, or None if there is none.
+
+        GET .../nyheter redirects straight to the latest article, so one
+        request is enough. Login is not required to read news, but this is
+        only called after a successful login, same as the other pages.
+        """
+        try:
+            final_url, page = await self._fetch(self._url("nyheter"))
+        except SvenskalagError as err:
+            _LOGGER.debug("News page not available: %s", err)
+            return None
+        return _parse_latest_news(final_url, page)
+
+    async def async_get_club_teams(self) -> list[dict[str, Any]] | None:
+        """Return every team in the club, or None if the list can't be read.
+
+        Used by the config flow to offer a dropdown of teams instead of
+        manual slug entry when adding another team. Reads the same "Nytt
+        SMS" page used for admin numbers and SMS, so it needs the same admin
+        rights; returns None rather than raising when unavailable, since the
+        caller falls back to manual entry.
+        """
+        try:
+            _, page = await self._fetch(self._url("sms/skicka"))
+        except SvenskalagError as err:
+            _LOGGER.debug("Club team list not available: %s", err)
+            return None
+        return _parse_club_teams(page)
+
+    async def async_get_team_stats(self) -> list[dict[str, Any]] | None:
+        """Return the team's season-by-season stats table, or None if there is none.
+
+        GET .../statistik/lag. Login is not required to read it, but this is
+        only called after a successful login, same as the other pages.
+        """
+        try:
+            _, page = await self._fetch(self._url("statistik/lag"))
+        except SvenskalagError as err:
+            _LOGGER.debug("Team stats page not available: %s", err)
+            return None
+        return _parse_team_stats(page)
 
     async def async_get_my_activities(self, start: date, end: date) -> dict[str, Any]:
         """Return activities in the same shape as the /me/activities API."""

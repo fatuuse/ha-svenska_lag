@@ -273,8 +273,8 @@ def _install_shared_stubs() -> None:
         vol = types.ModuleType("voluptuous")
 
         class Schema:
-            def __init__(self, *a, **k):
-                pass
+            def __init__(self, schema=None, **k):
+                self.schema = schema
 
         vol.Schema = Schema
         vol.Required = lambda key, **k: key

@@ -32,7 +32,6 @@ def parse_admin_page(page: str) -> dict[str, Any] | None:
     result: dict[str, Any] = {
         "sms_free": int(sms.group(1)) if sms else None,
         "sms_bought": int(sms.group(2)) if sms else None,
-        "new_applications": _number(r"newApplicationCount\s*:\s*(\d+)", text),
         "pending_invites": _number(r"pendingInvites\s*:\s*(\d+)", text),
     }
     if all(value is None for value in result.values()):

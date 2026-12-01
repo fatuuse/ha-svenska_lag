@@ -34,6 +34,8 @@ API_BASE_URL: Final = "https://api.svenskalag.se"
 DAYS_AHEAD: Final = 180
 # How far ahead to read attendance. Reading it for every future event is costly.
 PRESENCE_DAYS: Final = 60
+# How soon before an activity a missing invitation is flagged.
+MISSING_INVITE_WINDOW_DAYS: Final = 14
 
 # SMS service
 SERVICE_SEND_SMS: Final = "send_sms"

@@ -65,34 +65,6 @@ NEXT_MATCH_ATTENDANCE = SvenskalagSensorDescription(
     state_class=SensorStateClass.MEASUREMENT,
     pick=lambda d: d.next_match,
 )
-NEXT_TRAINING_PLAYERS = SvenskalagSensorDescription(
-    key="next_training_players",
-    translation_key="next_training_players",
-    state_class=SensorStateClass.MEASUREMENT,
-    pick=lambda d: d.next_training,
-    field="attending_players",
-)
-NEXT_TRAINING_LEADERS = SvenskalagSensorDescription(
-    key="next_training_leaders",
-    translation_key="next_training_leaders",
-    state_class=SensorStateClass.MEASUREMENT,
-    pick=lambda d: d.next_training,
-    field="attending_leaders",
-)
-NEXT_MATCH_PLAYERS = SvenskalagSensorDescription(
-    key="next_match_players",
-    translation_key="next_match_players",
-    state_class=SensorStateClass.MEASUREMENT,
-    pick=lambda d: d.next_match,
-    field="attending_players",
-)
-NEXT_MATCH_LEADERS = SvenskalagSensorDescription(
-    key="next_match_leaders",
-    translation_key="next_match_leaders",
-    state_class=SensorStateClass.MEASUREMENT,
-    pick=lambda d: d.next_match,
-    field="attending_leaders",
-)
 NEXT_TRAINING_INVITED = SvenskalagSensorDescription(
     key="next_training_invited",
     translation_key="next_training_invited",
@@ -132,12 +104,6 @@ SMS_FREE = SvenskalagSensorDescription(
     state_class=SensorStateClass.MEASUREMENT,
     field="sms_free",
 )
-NEW_APPLICATIONS = SvenskalagSensorDescription(
-    key="new_applications",
-    translation_key="new_applications",
-    state_class=SensorStateClass.MEASUREMENT,
-    field="new_applications",
-)
 PENDING_INVITES = SvenskalagSensorDescription(
     key="pending_invites",
     translation_key="pending_invites",
@@ -156,6 +122,15 @@ CARD_VALID_UNTIL = SvenskalagSensorDescription(
     device_class=SensorDeviceClass.TIMESTAMP,
     value_fn=lambda d: d.card_valid_until,
 )
+LATEST_NEWS = SvenskalagSensorDescription(
+    key="latest_news",
+    translation_key="latest_news",
+)
+TEAM_STATS = SvenskalagSensorDescription(
+    key="team_stats",
+    translation_key="team_stats",
+    state_class=SensorStateClass.MEASUREMENT,
+)
 
 
 async def async_setup_entry(
@@ -169,10 +144,6 @@ async def async_setup_entry(
             UpcomingCountSensor(coordinator, UPCOMING_COUNT),
             NextAttendanceSensor(coordinator, NEXT_TRAINING_ATTENDANCE),
             NextAttendanceSensor(coordinator, NEXT_MATCH_ATTENDANCE),
-            NextAttendanceSplitSensor(coordinator, NEXT_TRAINING_PLAYERS),
-            NextAttendanceSplitSensor(coordinator, NEXT_TRAINING_LEADERS),
-            NextAttendanceSplitSensor(coordinator, NEXT_MATCH_PLAYERS),
-            NextAttendanceSplitSensor(coordinator, NEXT_MATCH_LEADERS),
             NextInvitationSensor(coordinator, NEXT_TRAINING_INVITED),
             NextInvitationSensor(coordinator, NEXT_TRAINING_NOT_ATTENDING),
             NextInvitationSensor(coordinator, NEXT_MATCH_INVITED),
@@ -185,7 +156,6 @@ async def async_setup_entry(
         if coordinator.api.supports_admin:
             entities += [
                 AdminNumberSensor(coordinator, SMS_FREE),
-                AdminNumberSensor(coordinator, NEW_APPLICATIONS),
                 AdminNumberSensor(coordinator, PENDING_INVITES),
             ]
         if hasattr(coordinator.api, "async_get_membership_periods"):
@@ -193,6 +163,10 @@ async def async_setup_entry(
                 MembershipDateSensor(coordinator, MEMBERSHIP_PERIOD_END),
                 MembershipDateSensor(coordinator, CARD_VALID_UNTIL),
             ]
+        if hasattr(coordinator.api, "async_get_latest_news"):
+            entities.append(LatestNewsSensor(coordinator, LATEST_NEWS))
+        if hasattr(coordinator.api, "async_get_team_stats"):
+            entities.append(TeamStatsSensor(coordinator, TEAM_STATS))
         async_add_entities(entities, config_subentry_id=subentry_id or None)
 
 
@@ -378,20 +352,64 @@ class AdminNumberSensor(SvenskalagEntity, SensorEntity):
         return None
 
 
-class NextAttendanceSplitSensor(SvenskalagEntity, SensorEntity):
-    """Players or leaders among those attending the next training or match.
+class LatestNewsSensor(SvenskalagEntity, SensorEntity):
+    """Title of the latest news article on the team's website."""
 
-    None when the presence page does not carry a member type per person,
-    which happens if the site changes how it lists attendees.
+    entity_description: SvenskalagSensorDescription
+
+    @property
+    def native_value(self) -> str | None:
+        news = self.coordinator.data.latest_news
+        if not news or not news.get("title"):
+            return None
+        # Home Assistant truncates state strings at 255 characters anyway;
+        # cut it here so the full title is still visible via the attribute.
+        return news["title"][:255]
+
+    @property
+    def extra_state_attributes(self) -> dict[str, Any] | None:
+        news = self.coordinator.data.latest_news
+        if not news:
+            return None
+        return {
+            "title": news.get("title"),
+            "teaser": news.get("teaser"),
+            "url": news.get("url"),
+        }
+
+
+class TeamStatsSensor(SvenskalagEntity, SensorEntity):
+    """Points in the current season, from the team's season stats table.
+
+    The table lists the current season first. Unknown before the table has
+    any rows (team has no stats page, or the site format changed). The
+    points value itself is unknown ("-") before the season has any games
+    with recorded points, which is normal at the start of a season.
     """
 
     entity_description: SvenskalagSensorDescription
 
     @property
+    def _current_season(self) -> dict[str, Any] | None:
+        stats = self.coordinator.data.team_stats
+        return stats[0] if stats else None
+
+    @property
     def native_value(self) -> int | None:
-        pick = self.entity_description.pick
-        field = self.entity_description.field
-        assert pick is not None
-        assert field is not None
-        activity = pick(self.coordinator.data)
-        return activity[field] if activity else None
+        season = self._current_season
+        return season["points"] if season else None
+
+    @property
+    def extra_state_attributes(self) -> dict[str, Any] | None:
+        season = self._current_season
+        if not season:
+            return None
+        return {
+            "season": season["season"],
+            "played": season["played"],
+            "wins": season["wins"],
+            "draws": season["draws"],
+            "losses": season["losses"],
+            "overtime_wins": season["overtime_wins"],
+            "goal_diff": season["goal_diff"],
+        }

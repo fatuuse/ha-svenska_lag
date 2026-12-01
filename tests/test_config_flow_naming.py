@@ -82,8 +82,8 @@ def _install_ha_stubs() -> None:
         vol = types.ModuleType("voluptuous")
 
         class Schema:
-            def __init__(self, *a, **k):
-                pass
+            def __init__(self, schema=None, **k):
+                self.schema = schema
 
         vol.Schema = Schema
         vol.Required = lambda key, **k: key
@@ -91,6 +91,7 @@ def _install_ha_stubs() -> None:
         vol.All = lambda *a: a
         vol.Coerce = lambda typ: typ
         vol.Range = lambda **k: k
+        vol.In = lambda choices: choices
         sys.modules["voluptuous"] = vol
 
 
@@ -143,6 +144,32 @@ def test_clean_slug_strips_whitespace_and_slashes() -> None:
     )
 
 
+def test_team_schema_falls_back_to_free_text_with_no_available_teams() -> None:
+    assert cf._team_schema([]) is cf.STEP_TEAM_SCHEMA
+
+
+def test_team_schema_builds_a_dropdown_from_available_teams() -> None:
+    teams = [
+        {
+            "slug": "example-sk-innebandy-p2015",
+            "name": "Innebandy | P2015",
+            "team_id": 1003,
+            "members_count": 22,
+        },
+        {
+            "slug": "example-sk-innebandy-p2016",
+            "name": "Innebandy | P2016",
+            "team_id": 1004,
+            "members_count": None,
+        },
+    ]
+    schema = cf._team_schema(teams)
+    options = schema.schema[cf.CONF_TEAM_SLUG]
+    assert options["example-sk-innebandy-p2015"] == "Innebandy | P2015 (22 medl.)"
+    # No member count on the site shouldn't invent one.
+    assert options["example-sk-innebandy-p2016"] == "Innebandy | P2016"
+
+
 _TESTS = [
     test_default_name_splits_repeated_sport_prefix,
     test_default_name_with_different_sport_and_code,
@@ -151,6 +178,8 @@ _TESTS = [
     test_default_name_single_segment,
     test_default_name_empty_string,
     test_clean_slug_strips_whitespace_and_slashes,
+    test_team_schema_falls_back_to_free_text_with_no_available_teams,
+    test_team_schema_builds_a_dropdown_from_available_teams,
 ]
 
 
