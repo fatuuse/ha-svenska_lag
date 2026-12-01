@@ -114,6 +114,9 @@
       "card_valid_until": {
         "name": "Medlemskortet giltigt till"
       },
+      "latest_news": {
+        "name": "Senaste nyheten"
+      },
       "next_training_invited": {
         "name": "Kallade till nästa träning"
       },
@@ -132,28 +135,19 @@
       "sms_free": {
         "name": "Gratis-SMS kvar"
       },
-      "new_applications": {
-        "name": "Nya ansökningar"
-      },
       "pending_invites": {
         "name": "Kallelser att svara på"
       },
-      "next_training_players": {
-        "name": "Deltagare anmälda nästa träning"
-      },
-      "next_training_leaders": {
-        "name": "Ledare anmälda nästa träning"
-      },
-      "next_match_players": {
-        "name": "Deltagare anmälda nästa match"
-      },
-      "next_match_leaders": {
-        "name": "Ledare anmälda nästa match"
+      "team_stats": {
+        "name": "Poäng (aktuell säsong)"
       }
     },
     "binary_sensor": {
       "needs_reply": {
         "name": "Svar krävs"
+      },
+      "missing_invite": {
+        "name": "Kallelse saknas"
       }
     },
     "calendar": {
@@ -183,6 +177,10 @@
         "message": {
           "name": "Meddelande",
           "description": "SMS-text, högst 320 tecken."
+        },
+        "sender_no": {
+          "name": "Avsändarnummer",
+          "description": "Ditt eget verifierade mobilnummer, samma som visas i avsändarlistan på lagets SMS-sida."
         },
         "confirm": {
           "name": "Bekräfta sändning",
