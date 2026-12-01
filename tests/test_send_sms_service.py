@@ -232,6 +232,7 @@ def _base_data(**overrides):
         "device_id": "dev1",
         "recipient_type": "players",
         "message": "Hej!",
+        "sender_no": "070-000 00 00",
         "confirm": True,
     }
     data.update(overrides)
@@ -321,19 +322,53 @@ def test_admin_confirmed_known_device_but_non_admin_capable_api_is_refused():
         integration._find_coordinator = orig
 
 
-def test_admin_confirmed_reaches_the_unimplemented_send_and_wraps_the_error():
+def test_admin_confirmed_but_team_id_not_known_yet_is_refused():
     class FakeApi:
         supports_admin = True
 
-        async def async_send_sms(self, recipient_type, message):
-            from svenskalag.api import SvenskalagError
-
-            raise SvenskalagError("not implemented yet")
+    class FakeData:
+        team_id = None
 
     class FakeCoordinator:
         stats_key = "team1"
         team_slug = "team1"
         api = FakeApi()
+        data = FakeData()
+
+    hass = FakeHass(FakeAuth({"admin": FakeUser(is_admin=True)}))
+    orig = integration._find_coordinator
+    integration._find_coordinator = lambda hass, device_id: FakeCoordinator()
+    try:
+        call = _call(_base_data(), user_id="admin")
+        try:
+            _run(integration._async_handle_send_sms(hass, call))
+        except integration.ServiceValidationError as err:
+            assert "id" in str(err).lower()
+            return
+        raise AssertionError("expected ServiceValidationError")
+    finally:
+        integration._find_coordinator = orig
+
+
+def test_admin_confirmed_known_device_wraps_the_send_error():
+    class FakeApi:
+        supports_admin = True
+
+        async def async_send_sms(self, recipient_type, message, *, team_id, sender_no):
+            from svenskalag.api import SvenskalagError
+
+            assert team_id == 51754
+            assert sender_no == "070-000 00 00"
+            raise SvenskalagError("could not send")
+
+    class FakeData:
+        team_id = 51754
+
+    class FakeCoordinator:
+        stats_key = "team1"
+        team_slug = "team1"
+        api = FakeApi()
+        data = FakeData()
 
     hass = FakeHass(FakeAuth({"admin": FakeUser(is_admin=True)}))
     orig = integration._find_coordinator
@@ -343,7 +378,7 @@ def test_admin_confirmed_reaches_the_unimplemented_send_and_wraps_the_error():
         try:
             _run(integration._async_handle_send_sms(hass, call))
         except integration.HomeAssistantError as err:
-            assert "not implemented" in str(err).lower()
+            assert "could not send" in str(err).lower()
             return
         raise AssertionError("expected HomeAssistantError")
     finally:

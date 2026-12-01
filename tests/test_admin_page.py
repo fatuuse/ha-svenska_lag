@@ -27,7 +27,6 @@ def test_all_numbers_are_read():
     assert ap.parse_admin_page(SMS_TEXT + DATA) == {
         "sms_free": 158,
         "sms_bought": 0,
-        "new_applications": 7,
         "pending_invites": 5,
     }
 
@@ -40,7 +39,6 @@ def test_logged_out_page_returns_none():
 def test_missing_sms_text_still_gives_the_counters():
     result = ap.parse_admin_page(DATA)
     assert result["sms_free"] is None
-    assert result["new_applications"] == 7
     assert result["pending_invites"] == 5
 
 
