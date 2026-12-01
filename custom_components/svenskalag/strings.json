@@ -114,6 +114,9 @@
       "card_valid_until": {
         "name": "Membership card valid until"
       },
+      "latest_news": {
+        "name": "Latest news"
+      },
       "next_training_invited": {
         "name": "Invited to next training"
       },
@@ -132,28 +135,19 @@
       "sms_free": {
         "name": "Free SMS left"
       },
-      "new_applications": {
-        "name": "New applications"
-      },
       "pending_invites": {
         "name": "Invitations to answer"
       },
-      "next_training_players": {
-        "name": "Players attending next training"
-      },
-      "next_training_leaders": {
-        "name": "Leaders attending next training"
-      },
-      "next_match_players": {
-        "name": "Players attending next match"
-      },
-      "next_match_leaders": {
-        "name": "Leaders attending next match"
+      "team_stats": {
+        "name": "Points (current season)"
       }
     },
     "binary_sensor": {
       "needs_reply": {
         "name": "Reply needed"
+      },
+      "missing_invite": {
+        "name": "Invitation missing"
       }
     },
     "calendar": {
@@ -183,6 +177,10 @@
         "message": {
           "name": "Message",
           "description": "SMS text, at most 320 characters."
+        },
+        "sender_no": {
+          "name": "Sender number",
+          "description": "Your own verified mobile number, as shown in the sender dropdown on the team's SMS page."
         },
         "confirm": {
           "name": "Confirm send",

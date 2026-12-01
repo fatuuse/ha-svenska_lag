@@ -13,26 +13,14 @@
       "next_match_attendance": {
         "default": "mdi:hockey-sticks"
       },
-      "next_training_players": {
-        "default": "mdi:account-group"
-      },
-      "next_training_leaders": {
-        "default": "mdi:account-tie"
-      },
-      "next_match_players": {
-        "default": "mdi:account-group"
-      },
-      "next_match_leaders": {
-        "default": "mdi:account-tie"
-      },
       "next_training_invited": {
-        "default": "mdi:email-send-outline"
+        "default": "mdi:email-arrow-right-outline"
       },
       "next_training_not_attending": {
         "default": "mdi:email-alert-outline"
       },
       "next_match_invited": {
-        "default": "mdi:email-send-outline"
+        "default": "mdi:email-arrow-right-outline"
       },
       "next_match_not_attending": {
         "default": "mdi:email-alert-outline"
@@ -43,9 +31,6 @@
       "sms_free": {
         "default": "mdi:message-text-outline"
       },
-      "new_applications": {
-        "default": "mdi:account-plus"
-      },
       "pending_invites": {
         "default": "mdi:email-outline"
       },
@@ -54,6 +39,9 @@
       },
       "card_valid_until": {
         "default": "mdi:card-account-details-outline"
+      },
+      "team_stats": {
+        "default": "mdi:scoreboard-outline"
       }
     },
     "binary_sensor": {
@@ -61,6 +49,13 @@
         "default": "mdi:email-outline",
         "state": {
           "on": "mdi:email-alert",
+          "off": "mdi:email-check-outline"
+        }
+      },
+      "missing_invite": {
+        "default": "mdi:email-off-outline",
+        "state": {
+          "on": "mdi:email-alert-outline",
           "off": "mdi:email-check-outline"
         }
       }

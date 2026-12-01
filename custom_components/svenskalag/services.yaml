@@ -20,6 +20,11 @@ send_sms:
       selector:
         text:
           multiline: true
+    sender_no:
+      required: true
+      example: "070-123 45 67"
+      selector:
+        text:
     confirm:
       required: true
       default: false

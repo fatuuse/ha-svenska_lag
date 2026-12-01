@@ -22,6 +22,7 @@ from .const import (
     DAYS_AHEAD,
     DEFAULT_UPDATE_HOURS,
     DOMAIN,
+    MISSING_INVITE_WINDOW_DAYS,
 )
 from .membership import card_valid_until, current_period, parse_iso
 from .statistics import async_import_activity_stats
@@ -34,16 +35,20 @@ class SvenskalagData:
     """Processed data shared by all entities."""
 
     person_name: str
+    team_id: int | None = None
     activities: list[dict[str, Any]] = field(default_factory=list)
     next_activity: dict[str, Any] | None = None
     next_training: dict[str, Any] | None = None
     next_match: dict[str, Any] | None = None
     upcoming_count: int = 0
     needs_reply: list[dict[str, Any]] = field(default_factory=list)
+    missing_invites: list[dict[str, Any]] = field(default_factory=list)
     membership_period_name: str | None = None
     membership_period_end: datetime | None = None
     card_valid_until: datetime | None = None
     admin: dict[str, Any] | None = None
+    latest_news: dict[str, Any] | None = None
+    team_stats: list[dict[str, Any]] | None = None
 
 
 def _parse(value: str | None) -> datetime | None:
@@ -145,6 +150,8 @@ class SvenskalagCoordinator(DataUpdateCoordinator[SvenskalagData]):
             data.membership_period_end,
             data.card_valid_until,
         ) = await self._async_fetch_membership()
+        data.latest_news = await self._async_fetch_news()
+        data.team_stats = await self._async_fetch_team_stats()
         self.update_interval = self._next_interval(data.activities)
         _LOGGER.debug(
             "Update done: %d activities, %d upcoming, %d need reply, next update in %s",
@@ -183,6 +190,28 @@ class SvenskalagCoordinator(DataUpdateCoordinator[SvenskalagData]):
             card_valid_until(periods, now),
         )
 
+    async def _async_fetch_news(self) -> dict[str, Any] | None:
+        """News is only available via web scraping. The person-key client has no source for it."""
+        fetch = getattr(self.api, "async_get_latest_news", None)
+        if fetch is None:
+            return None
+        try:
+            return await fetch()
+        except SvenskalagError as err:
+            _LOGGER.warning("Could not read latest news: %s", err)
+            return None
+
+    async def _async_fetch_team_stats(self) -> list[dict[str, Any]] | None:
+        """Team stats are only available via web scraping. The person-key client has no source for it."""
+        fetch = getattr(self.api, "async_get_team_stats", None)
+        if fetch is None:
+            return None
+        try:
+            return await fetch()
+        except SvenskalagError as err:
+            _LOGGER.warning("Could not read team stats: %s", err)
+            return None
+
     @staticmethod
     def _process(raw: dict[str, Any]) -> SvenskalagData:
         now = dt_util.now()
@@ -213,13 +242,26 @@ class SvenskalagCoordinator(DataUpdateCoordinator[SvenskalagData]):
             and a["reply_deadline"] > now
         ]
 
+        team_id = next(
+            (a["team_id"] for a in activities if a["team_id"] is not None), None
+        )
+
+        invite_window = now + timedelta(days=MISSING_INVITE_WINDOW_DAYS)
+        missing_invites = [
+            a
+            for a in upcoming
+            if a["invited_at"] is None and a["start"] <= invite_window
+        ]
+
         return SvenskalagData(
             person_name=name,
+            team_id=team_id,
             activities=activities,
             next_activity=upcoming[0] if upcoming else None,
             next_training=next((a for a in upcoming if not a["is_game"]), None),
             next_match=next((a for a in upcoming if a["is_game"]), None),
             upcoming_count=len(upcoming),
             needs_reply=needs_reply,
+            missing_invites=missing_invites,
             admin=raw.get("admin"),
         )

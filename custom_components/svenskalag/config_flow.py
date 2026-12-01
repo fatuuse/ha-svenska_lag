@@ -114,6 +114,45 @@ async def _async_check_login(
         await session.close()
 
 
+async def _async_fetch_club_teams(
+    domain: str, team: str, username: str, password: str
+) -> list[dict[str, Any]] | None:
+    """Log in to one team's site and read the club-wide team list.
+
+    Returns None if login works but the list itself can't be read (no admin
+    rights, or the site's format changed) -- the caller falls back to manual
+    slug entry then. Raises SvenskalagAuthError or SvenskalagError if the
+    login itself fails.
+    """
+    session = aiohttp.ClientSession(cookie_jar=aiohttp.CookieJar())
+    try:
+        client = SvenskalagWebClient(session, domain, team, username, password)
+        await client.async_login()
+        return await client.async_get_club_teams()
+    finally:
+        await session.close()
+
+
+def _team_schema(available_teams: list[dict[str, Any]]) -> vol.Schema:
+    """A team-slug schema: a dropdown when the club's team list is known, else free text."""
+    if not available_teams:
+        return STEP_TEAM_SCHEMA
+    options = {
+        team["slug"]: (
+            f"{team['name']} ({team['members_count']} medl.)"
+            if team["members_count"] is not None
+            else team["name"]
+        )
+        for team in available_teams
+    }
+    return vol.Schema(
+        {
+            vol.Required(CONF_TEAM_SLUG): vol.In(options),
+            vol.Optional(CONF_TEAM_NAME): str,
+        }
+    )
+
+
 class SvenskalagConfigFlow(
     ConfigFlow,  # type: ignore[call-arg]  # ConfigFlow's real __init_subclass__ accepts
     # domain=; mypy only sees this when homeassistant itself is installed, which our
@@ -278,6 +317,38 @@ class SvenskalagConfigFlow(
 class SvenskalagTeamSubentryFlow(ConfigSubentryFlow):
     """Add one team under an existing username login."""
 
+    _available_teams_cache: list[dict[str, Any]]
+
+    async def _async_available_teams(
+        self, entry: ConfigEntry, existing_slugs: set[str]
+    ) -> list[dict[str, Any]]:
+        """Club teams not already added, cached for the life of this flow run.
+
+        [] when the list can't be read (no admin rights on the team used to
+        look it up, or the site's format changed) -- the caller then falls
+        back to manual slug entry.
+        """
+        if hasattr(self, "_available_teams_cache"):
+            return self._available_teams_cache
+
+        teams: list[dict[str, Any]] = []
+        login_team = next(iter(existing_slugs), None)
+        if login_team is not None:
+            try:
+                fetched = await _async_fetch_club_teams(
+                    entry.data[CONF_DOMAIN],
+                    login_team,
+                    entry.data[CONF_USERNAME],
+                    entry.data[CONF_PASSWORD],
+                )
+            except SvenskalagError:
+                fetched = None
+            if fetched:
+                teams = [t for t in fetched if t["slug"] not in existing_slugs]
+
+        self._available_teams_cache = teams
+        return teams
+
     async def async_step_user(
         self, user_input: dict[str, Any] | None = None
     ) -> SubentryFlowResult:
@@ -287,13 +358,21 @@ class SvenskalagTeamSubentryFlow(ConfigSubentryFlow):
         if CONF_USERNAME not in entry.data:
             return self.async_abort(reason="not_supported")
 
+        existing_slugs = {sub.unique_id for sub in entry.subentries.values()}
+        available_teams = await self._async_available_teams(entry, existing_slugs)
+
         errors: dict[str, str] = {}
         if user_input is not None:
             team = _clean_slug(user_input[CONF_TEAM_SLUG])
-            team_name = user_input.get(
-                CONF_TEAM_NAME, ""
-            ).strip() or _default_team_name(team)
-            if any(sub.unique_id == team for sub in entry.subentries.values()):
+            catalog_name = next(
+                (t["name"] for t in available_teams if t["slug"] == team), None
+            )
+            team_name = (
+                user_input.get(CONF_TEAM_NAME, "").strip()
+                or catalog_name
+                or _default_team_name(team)
+            )
+            if team in existing_slugs:
                 return self.async_abort(reason="already_configured")
             try:
                 await _async_check_login(
@@ -314,7 +393,9 @@ class SvenskalagTeamSubentryFlow(ConfigSubentryFlow):
                 )
 
         return self.async_show_form(
-            step_id="user", data_schema=STEP_TEAM_SCHEMA, errors=errors
+            step_id="user",
+            data_schema=_team_schema(available_teams),
+            errors=errors,
         )
 
 

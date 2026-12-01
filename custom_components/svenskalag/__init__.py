@@ -54,6 +54,7 @@ SEND_SMS_SCHEMA = vol.Schema(
         vol.Required("message"): vol.All(
             cv.string, vol.Length(min=1, max=MAX_SMS_LENGTH)
         ),
+        vol.Required("sender_no"): cv.string,
         vol.Required("confirm"): cv.boolean,
     }
 )
@@ -177,10 +178,20 @@ async def _async_handle_send_sms(hass: HomeAssistant, call: ServiceCall) -> None
         raise ServiceValidationError(
             "SMS kan bara skickas för ett lag inloggat med användarnamn och lösenord."
         )
+    if coordinator.data is None or coordinator.data.team_id is None:
+        raise ServiceValidationError(
+            "Lagets id på sajten är inte känt ännu. Vänta på nästa uppdatering "
+            "och försök igen."
+        )
 
     recipient_type = SmsRecipientType(call.data["recipient_type"])
     try:
-        await coordinator.api.async_send_sms(recipient_type, call.data["message"])
+        await coordinator.api.async_send_sms(
+            recipient_type,
+            call.data["message"],
+            team_id=coordinator.data.team_id,
+            sender_no=call.data["sender_no"],
+        )
     except SvenskalagError as err:
         raise HomeAssistantError(str(err)) from err
 

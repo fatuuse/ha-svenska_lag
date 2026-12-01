@@ -39,7 +39,12 @@ class SvenskalagClient(Protocol):
     ) -> dict[str, Any]: ...
 
     async def async_send_sms(
-        self, recipient_type: SmsRecipientType, message: str
+        self,
+        recipient_type: SmsRecipientType,
+        message: str,
+        *,
+        team_id: int,
+        sender_no: str,
     ) -> None: ...
 
 
@@ -67,7 +72,12 @@ class SvenskalagApi:
         return await self._get("/settings/membership-periods")
 
     async def async_send_sms(
-        self, recipient_type: SmsRecipientType, message: str
+        self,
+        recipient_type: SmsRecipientType,
+        message: str,
+        *,
+        team_id: int,
+        sender_no: str,
     ) -> None:
         """The person-key API has no admin pages, so it cannot send SMS."""
         raise SvenskalagError(
