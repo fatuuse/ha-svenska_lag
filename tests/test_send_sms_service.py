@@ -196,7 +196,9 @@ pkg = types.ModuleType("svenskalag")
 pkg.__path__ = [str(PKG)]
 sys.modules.setdefault("svenskalag", pkg)
 
-import svenskalag.__init__ as integration
+from homeassistant.core import ServiceCall
+from homeassistant.exceptions import HomeAssistantError, ServiceValidationError
+from svenskalag import services
 
 
 class FakeAuth:
@@ -220,7 +222,7 @@ class FakeHass:
 
 
 def _call(data, user_id=None):
-    return integration.ServiceCall(data, user_id=user_id)
+    return ServiceCall(data, user_id=user_id)
 
 
 def _run(coro):
@@ -243,8 +245,8 @@ def test_no_user_context_is_refused():
     hass = FakeHass(FakeAuth({}))
     call = _call(_base_data(), user_id=None)
     try:
-        _run(integration._async_handle_send_sms(hass, call))
-    except integration.ServiceValidationError as err:
+        _run(services._async_handle_send_sms(hass, call))
+    except ServiceValidationError as err:
         assert "administrat" in str(err).lower()
         return
     raise AssertionError("expected ServiceValidationError")
@@ -254,8 +256,8 @@ def test_non_admin_user_is_refused():
     hass = FakeHass(FakeAuth({"u1": FakeUser(is_admin=False)}))
     call = _call(_base_data(), user_id="u1")
     try:
-        _run(integration._async_handle_send_sms(hass, call))
-    except integration.ServiceValidationError as err:
+        _run(services._async_handle_send_sms(hass, call))
+    except ServiceValidationError as err:
         assert "administrat" in str(err).lower()
         return
     raise AssertionError("expected ServiceValidationError")
@@ -265,8 +267,8 @@ def test_unknown_user_id_is_refused():
     hass = FakeHass(FakeAuth({}))
     call = _call(_base_data(), user_id="ghost")
     try:
-        _run(integration._async_handle_send_sms(hass, call))
-    except integration.ServiceValidationError:
+        _run(services._async_handle_send_sms(hass, call))
+    except ServiceValidationError:
         return
     raise AssertionError("expected ServiceValidationError")
 
@@ -275,8 +277,8 @@ def test_admin_without_confirm_is_refused_before_any_device_lookup():
     hass = FakeHass(FakeAuth({"admin": FakeUser(is_admin=True)}))
     call = _call(_base_data(confirm=False), user_id="admin")
     try:
-        _run(integration._async_handle_send_sms(hass, call))
-    except integration.ServiceValidationError as err:
+        _run(services._async_handle_send_sms(hass, call))
+    except ServiceValidationError as err:
         assert "confirm" in str(err).lower()
         return
     raise AssertionError("expected ServiceValidationError")
@@ -285,18 +287,18 @@ def test_admin_without_confirm_is_refused_before_any_device_lookup():
 def test_admin_with_confirm_but_unknown_device_is_refused():
     hass = FakeHass(FakeAuth({"admin": FakeUser(is_admin=True)}))
     # _find_coordinator will return None since no real device registry is set up.
-    orig = integration._find_coordinator
-    integration._find_coordinator = lambda hass, device_id: None
+    orig = services._find_coordinator
+    services._find_coordinator = lambda hass, device_id: None
     try:
         call = _call(_base_data(), user_id="admin")
         try:
-            _run(integration._async_handle_send_sms(hass, call))
-        except integration.ServiceValidationError as err:
+            _run(services._async_handle_send_sms(hass, call))
+        except ServiceValidationError as err:
             assert "lag" in str(err).lower() or "device" in str(err).lower()
             return
         raise AssertionError("expected ServiceValidationError")
     finally:
-        integration._find_coordinator = orig
+        services._find_coordinator = orig
 
 
 def test_admin_confirmed_known_device_but_non_admin_capable_api_is_refused():
@@ -308,18 +310,18 @@ def test_admin_confirmed_known_device_but_non_admin_capable_api_is_refused():
             supports_admin = False
 
     hass = FakeHass(FakeAuth({"admin": FakeUser(is_admin=True)}))
-    orig = integration._find_coordinator
-    integration._find_coordinator = lambda hass, device_id: FakeCoordinator()
+    orig = services._find_coordinator
+    services._find_coordinator = lambda hass, device_id: FakeCoordinator()
     try:
         call = _call(_base_data(), user_id="admin")
         try:
-            _run(integration._async_handle_send_sms(hass, call))
-        except integration.ServiceValidationError as err:
+            _run(services._async_handle_send_sms(hass, call))
+        except ServiceValidationError as err:
             assert "användarnamn" in str(err).lower() or "password" in str(err).lower()
             return
         raise AssertionError("expected ServiceValidationError")
     finally:
-        integration._find_coordinator = orig
+        services._find_coordinator = orig
 
 
 def test_admin_confirmed_but_team_id_not_known_yet_is_refused():
@@ -336,18 +338,18 @@ def test_admin_confirmed_but_team_id_not_known_yet_is_refused():
         data = FakeData()
 
     hass = FakeHass(FakeAuth({"admin": FakeUser(is_admin=True)}))
-    orig = integration._find_coordinator
-    integration._find_coordinator = lambda hass, device_id: FakeCoordinator()
+    orig = services._find_coordinator
+    services._find_coordinator = lambda hass, device_id: FakeCoordinator()
     try:
         call = _call(_base_data(), user_id="admin")
         try:
-            _run(integration._async_handle_send_sms(hass, call))
-        except integration.ServiceValidationError as err:
+            _run(services._async_handle_send_sms(hass, call))
+        except ServiceValidationError as err:
             assert "id" in str(err).lower()
             return
         raise AssertionError("expected ServiceValidationError")
     finally:
-        integration._find_coordinator = orig
+        services._find_coordinator = orig
 
 
 def test_admin_confirmed_known_device_wraps_the_send_error():
@@ -371,18 +373,18 @@ def test_admin_confirmed_known_device_wraps_the_send_error():
         data = FakeData()
 
     hass = FakeHass(FakeAuth({"admin": FakeUser(is_admin=True)}))
-    orig = integration._find_coordinator
-    integration._find_coordinator = lambda hass, device_id: FakeCoordinator()
+    orig = services._find_coordinator
+    services._find_coordinator = lambda hass, device_id: FakeCoordinator()
     try:
         call = _call(_base_data(), user_id="admin")
         try:
-            _run(integration._async_handle_send_sms(hass, call))
-        except integration.HomeAssistantError as err:
+            _run(services._async_handle_send_sms(hass, call))
+        except HomeAssistantError as err:
             assert "could not send" in str(err).lower()
             return
         raise AssertionError("expected HomeAssistantError")
     finally:
-        integration._find_coordinator = orig
+        services._find_coordinator = orig
 
 
 if __name__ == "__main__":
