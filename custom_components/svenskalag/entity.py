@@ -10,6 +10,7 @@ from homeassistant.helpers.update_coordinator import CoordinatorEntity
 
 from .const import DOMAIN
 from .coordinator import SvenskalagCoordinator
+from .models import Activity
 
 
 class SvenskalagEntity(CoordinatorEntity[SvenskalagCoordinator]):
@@ -38,7 +39,7 @@ class SvenskalagEntity(CoordinatorEntity[SvenskalagCoordinator]):
         )
 
 
-def activity_attributes(activity: dict[str, Any]) -> dict[str, Any]:
+def activity_attributes(activity: Activity) -> dict[str, Any]:
     """Flatten an activity into entity attributes."""
     return {
         "title": activity["title"],

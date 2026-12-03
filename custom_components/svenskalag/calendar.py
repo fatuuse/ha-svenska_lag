@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 from datetime import datetime
-from typing import Any
 
 from homeassistant.components.calendar import CalendarEntity, CalendarEvent
 from homeassistant.config_entries import ConfigEntry
@@ -13,6 +12,7 @@ from homeassistant.helpers.entity_platform import AddEntitiesCallback
 from homeassistant.util import dt as dt_util
 
 from .entity import SvenskalagEntity
+from .models import Activity
 
 ACTIVITIES = EntityDescription(
     key="activities",
@@ -32,7 +32,7 @@ async def async_setup_entry(
         )
 
 
-def _to_event(activity: dict[str, Any]) -> CalendarEvent:
+def _to_event(activity: Activity) -> CalendarEvent:
     title = activity["title"] or activity["type"] or "Aktivitet"
     if activity["cancelled"]:
         title = f"[Inställd] {title}"
@@ -75,7 +75,7 @@ def _to_event(activity: dict[str, Any]) -> CalendarEvent:
     )
 
 
-def _gathering_event(activity: dict[str, Any]) -> CalendarEvent | None:
+def _gathering_event(activity: Activity) -> CalendarEvent | None:
     """A separate event for the gathering (samling) before an activity, if one is set.
 
     Runs from the gathering time to the activity's own start time. Skipped
@@ -109,7 +109,7 @@ def _gathering_event(activity: dict[str, Any]) -> CalendarEvent | None:
     )
 
 
-def _activity_events(activity: dict[str, Any]) -> list[CalendarEvent]:
+def _activity_events(activity: Activity) -> list[CalendarEvent]:
     """All calendar events for one activity: an optional gathering event, then the activity."""
     gathering_event = _gathering_event(activity)
     events = [gathering_event] if gathering_event else []

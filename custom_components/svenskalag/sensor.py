@@ -20,8 +20,9 @@ from homeassistant.helpers.entity_platform import AddEntitiesCallback
 from .const import DAYS_AHEAD
 from .coordinator import SvenskalagCoordinator, SvenskalagData
 from .entity import SvenskalagEntity, activity_attributes
+from .models import Activity
 
-PickActivity = Callable[[SvenskalagData], dict[str, Any] | None]
+PickActivity = Callable[[SvenskalagData], Activity | None]
 PickValue = Callable[[SvenskalagData], datetime | None]
 
 
@@ -206,7 +207,7 @@ class NextAttendanceSensor(SvenskalagEntity, SensorEntity):
     entity_description: SvenskalagSensorDescription
 
     @property
-    def _activity(self) -> dict[str, Any] | None:
+    def _activity(self) -> Activity | None:
         pick = self.entity_description.pick
         assert pick is not None
         return pick(self.coordinator.data)
@@ -260,7 +261,7 @@ class NextInvitationSensor(SvenskalagEntity, SensorEntity):
     entity_description: SvenskalagSensorDescription
 
     @property
-    def _activity(self) -> dict[str, Any] | None:
+    def _activity(self) -> Activity | None:
         pick = self.entity_description.pick
         assert pick is not None
         return pick(self.coordinator.data)

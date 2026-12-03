@@ -25,6 +25,7 @@ from .const import (
     MISSING_INVITE_WINDOW_DAYS,
 )
 from .membership import card_valid_until, current_period, parse_iso
+from .models import Activity
 from .statistics import async_import_activity_stats
 
 _LOGGER = logging.getLogger(__name__)
@@ -36,13 +37,13 @@ class SvenskalagData:
 
     person_name: str
     team_id: int | None = None
-    activities: list[dict[str, Any]] = field(default_factory=list)
-    next_activity: dict[str, Any] | None = None
-    next_training: dict[str, Any] | None = None
-    next_match: dict[str, Any] | None = None
+    activities: list[Activity] = field(default_factory=list)
+    next_activity: Activity | None = None
+    next_training: Activity | None = None
+    next_match: Activity | None = None
     upcoming_count: int = 0
-    needs_reply: list[dict[str, Any]] = field(default_factory=list)
-    missing_invites: list[dict[str, Any]] = field(default_factory=list)
+    needs_reply: list[Activity] = field(default_factory=list)
+    missing_invites: list[Activity] = field(default_factory=list)
     membership_period_name: str | None = None
     membership_period_end: datetime | None = None
     card_valid_until: datetime | None = None
@@ -55,7 +56,7 @@ def _parse(value: str | None) -> datetime | None:
     return dt_util.parse_datetime(value) if value else None
 
 
-def _normalize(raw: dict[str, Any]) -> dict[str, Any]:
+def _normalize(raw: dict[str, Any]) -> Activity:
     reply = raw.get("reply") or {}
     invitation = raw.get("invitation") or {}
     return {
@@ -121,7 +122,7 @@ class SvenskalagCoordinator(DataUpdateCoordinator[SvenskalagData]):
     def _configured_hours(entry: ConfigEntry) -> int:
         return int(entry.options.get(CONF_UPDATE_HOURS, DEFAULT_UPDATE_HOURS))
 
-    def _next_interval(self, activities: list[dict[str, Any]]) -> timedelta:
+    def _next_interval(self, activities: list[Activity]) -> timedelta:
         """Poll often while an activity is running or about to start."""
         now = dt_util.now()
         for activity in activities:
