@@ -12,7 +12,7 @@ from __future__ import annotations
 
 import logging
 from datetime import datetime
-from typing import Any
+from typing import Any, cast
 
 from homeassistant.components.recorder.models import (
     StatisticData,
@@ -24,6 +24,7 @@ from homeassistant.core import HomeAssistant
 from homeassistant.util import dt as dt_util
 
 from .const import DOMAIN
+from .models import Activity
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -46,13 +47,15 @@ def _metadata(statistic_id: str, name: str) -> StatisticMetaData:
     )
 
 
-def _rows(activities: list[dict[str, Any]], key: str) -> list[StatisticData]:
+def _rows(activities: list[Activity], key: str) -> list[StatisticData]:
     """One value per start hour. Later activities in the same hour replace earlier ones."""
     now = dt_util.now()
     by_hour: dict[datetime, float] = {}
     for activity in activities:
         start = activity["start"]
-        value = activity.get(key)
+        # key is one of _SERIES's activity keys, chosen at runtime, so this
+        # one lookup can't be a literal-key TypedDict access like the rest.
+        value = cast(dict[str, Any], activity).get(key)
         if start is None or value is None or start > now:
             continue
         hour = dt_util.as_utc(start.replace(minute=0, second=0, microsecond=0))
@@ -63,7 +66,7 @@ def _rows(activities: list[dict[str, Any]], key: str) -> list[StatisticData]:
 
 
 def async_import_activity_stats(
-    hass: HomeAssistant, stats_key: str, activities: list[dict[str, Any]]
+    hass: HomeAssistant, stats_key: str, activities: list[Activity]
 ) -> None:
     """Write the current values for all started activities."""
     for suffix, key, name in _SERIES:
