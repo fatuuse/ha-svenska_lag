@@ -8,6 +8,7 @@ on:
 
 jobs:
   pytest:
+    name: Unit tests (Home Assistant stubbed)
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v6
@@ -21,3 +22,29 @@ jobs:
 
       - name: Run pytest
         run: uv run pytest
+
+  pytest-homeassistant:
+    name: Integration tests (real Home Assistant)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v6
+      - uses: astral-sh/setup-uv@v4
+      - uses: actions/setup-python@v5
+        id: python
+        with:
+          # Latest Home Assistant needs a recent Python.
+          python-version: "3.14"
+
+      # A separate venv, not uv sync: the harness pins its own Home Assistant,
+      # pytest and pytest-asyncio, and only supports recent Python versions,
+      # which the project's universal (>=3.11) lock can't satisfy.
+      - name: Install Home Assistant test harness
+        run: |
+          uv venv --python "${{ steps.python.outputs.python-path }}" .venv-ha
+          uv pip install --python .venv-ha -r requirements_test_ha.txt
+
+      - name: Show Home Assistant version
+        run: .venv-ha/bin/python -c "from homeassistant.const import __version__; print(__version__)"
+
+      - name: Run pytest
+        run: .venv-ha/bin/python -m pytest tests_ha -v
