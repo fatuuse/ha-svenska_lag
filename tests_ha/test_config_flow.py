@@ -1,0 +1,306 @@
+"""Config, reauth and options flows, against a real Home Assistant."""
+
+from __future__ import annotations
+
+from collections.abc import Generator
+from unittest.mock import AsyncMock, patch
+
+import pytest
+from homeassistant.config_entries import SOURCE_USER
+from homeassistant.core import HomeAssistant
+from homeassistant.data_entry_flow import FlowResultType
+from pytest_homeassistant_custom_component.common import MockConfigEntry
+
+from custom_components.svenskalag.api import SvenskalagAuthError, SvenskalagError
+from custom_components.svenskalag.const import (
+    CONF_DOMAIN,
+    CONF_PASSWORD,
+    CONF_TEAM_SLUG,
+    CONF_TOKEN,
+    CONF_UPDATE_HOURS,
+    CONF_USERNAME,
+    DOMAIN,
+    SUBENTRY_TYPE_TEAM,
+)
+
+from .conftest import (
+    TEST_DOMAIN,
+    TEST_PASSWORD,
+    TEST_SLUG,
+    TEST_TOKEN,
+    TEST_USERNAME,
+)
+
+
+@pytest.fixture(autouse=True)
+def no_entry_setup() -> Generator[AsyncMock]:
+    """Flow tests stop at the flow. Setting the entry up is test_init.py's job."""
+    with patch(
+        "custom_components.svenskalag.async_setup_entry", return_value=True
+    ) as setup:
+        yield setup
+
+
+@pytest.fixture
+def check_login() -> Generator[AsyncMock]:
+    with patch(
+        "custom_components.svenskalag.config_flow._async_check_login",
+        new_callable=AsyncMock,
+    ) as login:
+        yield login
+
+
+async def _start(hass: HomeAssistant, step: str) -> str:
+    """Open the flow, pick a menu option, return the flow id."""
+    result = await hass.config_entries.flow.async_init(
+        DOMAIN, context={"source": SOURCE_USER}
+    )
+    assert result["type"] is FlowResultType.MENU
+    result = await hass.config_entries.flow.async_configure(
+        result["flow_id"], {"next_step_id": step}
+    )
+    assert result["type"] is FlowResultType.FORM
+    assert result["step_id"] == step
+    return result["flow_id"]
+
+
+# --- Person key ---------------------------------------------------------------
+
+
+async def test_token_flow_creates_entry(
+    hass: HomeAssistant, mock_api: AsyncMock
+) -> None:
+    flow_id = await _start(hass, "token")
+    result = await hass.config_entries.flow.async_configure(
+        flow_id, {CONF_TOKEN: f"  {TEST_TOKEN}  "}
+    )
+    assert result["type"] is FlowResultType.CREATE_ENTRY
+    assert result["title"] == "Svenskalag – Test Person"
+    assert result["data"] == {CONF_TOKEN: TEST_TOKEN}
+    assert result["result"].unique_id == "test person"
+
+
+@pytest.mark.parametrize(
+    ("error", "expected"),
+    [
+        (SvenskalagAuthError("nej"), "invalid_auth"),
+        (SvenskalagError("nere"), "cannot_connect"),
+    ],
+)
+async def test_token_flow_errors_then_recovers(
+    hass: HomeAssistant,
+    mock_api: AsyncMock,
+    error: Exception,
+    expected: str,
+) -> None:
+    flow_id = await _start(hass, "token")
+    mock_api.side_effect = error
+    result = await hass.config_entries.flow.async_configure(
+        flow_id, {CONF_TOKEN: TEST_TOKEN}
+    )
+    assert result["type"] is FlowResultType.FORM
+    assert result["errors"] == {"base": expected}
+
+    # The same flow can be retried once the problem is gone.
+    mock_api.side_effect = None
+    mock_api.return_value = {"person": {"firstName": "Test", "lastName": "Person"}}
+    result = await hass.config_entries.flow.async_configure(
+        flow_id, {CONF_TOKEN: TEST_TOKEN}
+    )
+    assert result["type"] is FlowResultType.CREATE_ENTRY
+
+
+async def test_token_flow_aborts_when_already_configured(
+    hass: HomeAssistant, mock_api: AsyncMock, token_entry: MockConfigEntry
+) -> None:
+    token_entry.add_to_hass(hass)
+    flow_id = await _start(hass, "token")
+    result = await hass.config_entries.flow.async_configure(
+        flow_id, {CONF_TOKEN: TEST_TOKEN}
+    )
+    assert result["type"] is FlowResultType.ABORT
+    assert result["reason"] == "already_configured"
+
+
+# --- Username and password ----------------------------------------------------
+
+
+async def test_credentials_flow_creates_entry_with_team(
+    hass: HomeAssistant, check_login: AsyncMock
+) -> None:
+    flow_id = await _start(hass, "credentials")
+    result = await hass.config_entries.flow.async_configure(
+        flow_id,
+        {
+            CONF_DOMAIN: f" https://{TEST_DOMAIN}/ ",
+            CONF_USERNAME: f" {TEST_USERNAME} ",
+            CONF_PASSWORD: TEST_PASSWORD,
+        },
+    )
+    assert result["type"] is FlowResultType.FORM
+    assert result["step_id"] == "team"
+
+    result = await hass.config_entries.flow.async_configure(
+        flow_id, {CONF_TEAM_SLUG: f"/{TEST_SLUG}/"}
+    )
+    assert result["type"] is FlowResultType.CREATE_ENTRY
+    assert result["data"] == {
+        CONF_DOMAIN: TEST_DOMAIN,
+        CONF_USERNAME: TEST_USERNAME,
+        CONF_PASSWORD: TEST_PASSWORD,
+    }
+    check_login.assert_awaited_once_with(
+        TEST_DOMAIN, TEST_SLUG, TEST_USERNAME, TEST_PASSWORD
+    )
+
+    entry = result["result"]
+    assert entry.unique_id == f"{TEST_DOMAIN}/{TEST_USERNAME}"
+    (subentry,) = entry.subentries.values()
+    assert subentry.subentry_type == SUBENTRY_TYPE_TEAM
+    assert subentry.unique_id == TEST_SLUG
+    assert subentry.data == {CONF_TEAM_SLUG: TEST_SLUG}
+    # Name guessed from the slug when none is given.
+    assert subentry.title == "Innebandy P2016"
+
+
+@pytest.mark.parametrize(
+    ("error", "expected"),
+    [
+        (SvenskalagAuthError("nej"), "invalid_auth"),
+        (SvenskalagError("nere"), "cannot_connect"),
+    ],
+)
+async def test_credentials_flow_team_step_errors(
+    hass: HomeAssistant,
+    check_login: AsyncMock,
+    error: Exception,
+    expected: str,
+) -> None:
+    flow_id = await _start(hass, "credentials")
+    await hass.config_entries.flow.async_configure(
+        flow_id,
+        {
+            CONF_DOMAIN: TEST_DOMAIN,
+            CONF_USERNAME: TEST_USERNAME,
+            CONF_PASSWORD: TEST_PASSWORD,
+        },
+    )
+    check_login.side_effect = error
+    result = await hass.config_entries.flow.async_configure(
+        flow_id, {CONF_TEAM_SLUG: TEST_SLUG}
+    )
+    assert result["type"] is FlowResultType.FORM
+    assert result["step_id"] == "team"
+    assert result["errors"] == {"base": expected}
+
+
+async def test_credentials_flow_aborts_when_already_configured(
+    hass: HomeAssistant, web_entry: MockConfigEntry
+) -> None:
+    web_entry.add_to_hass(hass)
+    flow_id = await _start(hass, "credentials")
+    result = await hass.config_entries.flow.async_configure(
+        flow_id,
+        {
+            CONF_DOMAIN: TEST_DOMAIN,
+            CONF_USERNAME: TEST_USERNAME.upper(),
+            CONF_PASSWORD: TEST_PASSWORD,
+        },
+    )
+    assert result["type"] is FlowResultType.ABORT
+    assert result["reason"] == "already_configured"
+
+
+# --- Reauth -------------------------------------------------------------------
+
+
+async def test_reauth_with_new_token(
+    hass: HomeAssistant, mock_api: AsyncMock, token_entry: MockConfigEntry
+) -> None:
+    token_entry.add_to_hass(hass)
+    result = await token_entry.start_reauth_flow(hass)
+    assert result["type"] is FlowResultType.FORM
+    assert result["step_id"] == "reauth_confirm"
+
+    result = await hass.config_entries.flow.async_configure(
+        result["flow_id"], {CONF_TOKEN: "slc_nynyckel"}
+    )
+    assert result["type"] is FlowResultType.ABORT
+    assert result["reason"] == "reauth_successful"
+    assert token_entry.data[CONF_TOKEN] == "slc_nynyckel"
+
+
+async def test_reauth_with_wrong_password_shows_error(
+    hass: HomeAssistant, check_login: AsyncMock, web_entry: MockConfigEntry
+) -> None:
+    web_entry.add_to_hass(hass)
+    result = await web_entry.start_reauth_flow(hass)
+    check_login.side_effect = SvenskalagAuthError("nej")
+
+    result = await hass.config_entries.flow.async_configure(
+        result["flow_id"], {CONF_PASSWORD: "fel"}
+    )
+    assert result["type"] is FlowResultType.FORM
+    assert result["errors"] == {"base": "invalid_auth"}
+    assert web_entry.data[CONF_PASSWORD] == TEST_PASSWORD
+
+
+# --- Team subentry ------------------------------------------------------------
+
+
+async def test_add_second_team(
+    hass: HomeAssistant, check_login: AsyncMock, web_entry: MockConfigEntry
+) -> None:
+    web_entry.add_to_hass(hass)
+    with patch(
+        "custom_components.svenskalag.config_flow._async_fetch_club_teams",
+        new_callable=AsyncMock,
+        return_value=None,  # no admin rights: free-text slug
+    ):
+        result = await hass.config_entries.subentries.async_init(
+            (web_entry.entry_id, SUBENTRY_TYPE_TEAM), context={"source": SOURCE_USER}
+        )
+        assert result["type"] is FlowResultType.FORM
+
+        result = await hass.config_entries.subentries.async_configure(
+            result["flow_id"], {CONF_TEAM_SLUG: "exempelklubb-innebandy-innebandyf2017"}
+        )
+    assert result["type"] is FlowResultType.CREATE_ENTRY
+    assert len(web_entry.subentries) == 2
+
+
+async def test_add_team_that_already_exists_aborts(
+    hass: HomeAssistant, check_login: AsyncMock, web_entry: MockConfigEntry
+) -> None:
+    web_entry.add_to_hass(hass)
+    with patch(
+        "custom_components.svenskalag.config_flow._async_fetch_club_teams",
+        new_callable=AsyncMock,
+        return_value=None,
+    ):
+        result = await hass.config_entries.subentries.async_init(
+            (web_entry.entry_id, SUBENTRY_TYPE_TEAM), context={"source": SOURCE_USER}
+        )
+        result = await hass.config_entries.subentries.async_configure(
+            result["flow_id"], {CONF_TEAM_SLUG: TEST_SLUG}
+        )
+    assert result["type"] is FlowResultType.ABORT
+    assert result["reason"] == "already_configured"
+    check_login.assert_not_awaited()
+
+
+# --- Options ------------------------------------------------------------------
+
+
+async def test_options_flow_sets_update_hours(
+    hass: HomeAssistant, token_entry: MockConfigEntry
+) -> None:
+    token_entry.add_to_hass(hass)
+    result = await hass.config_entries.options.async_init(token_entry.entry_id)
+    assert result["type"] is FlowResultType.FORM
+
+    result = await hass.config_entries.options.async_configure(
+        result["flow_id"], {CONF_UPDATE_HOURS: 6}
+    )
+    assert result["type"] is FlowResultType.CREATE_ENTRY
+    assert token_entry.options == {CONF_UPDATE_HOURS: 6}

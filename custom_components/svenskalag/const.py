@@ -32,8 +32,10 @@ API_BASE_URL: Final = "https://api.svenskalag.se"
 
 # How far ahead to fetch activities. Covers a season.
 DAYS_AHEAD: Final = 180
-# How far ahead to read attendance. Reading it for every future event is costly.
-PRESENCE_DAYS: Final = 60
+# How far ahead to read attendance and invite rows for the web client.
+# Each is an extra request per activity series, so keep this short (4 weeks);
+# the activity itself (time, location, cancelled) is unaffected either way.
+DETAIL_LOOKAHEAD_DAYS: Final = 28
 # How soon before an activity a missing invitation is flagged.
 MISSING_INVITE_WINDOW_DAYS: Final = 14
 
