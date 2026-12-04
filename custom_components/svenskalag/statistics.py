@@ -35,12 +35,24 @@ _SERIES = (
 )
 
 
+def _statistic_id(suffix: str, stats_key: str) -> str:
+    """External statistic id: "<domain>:<slug>", lowercase only.
+
+    stats_key is a config entry or subentry id (a ULID, uppercase), and Home
+    Assistant rejects external statistic ids with uppercase letters.
+    """
+    return f"{DOMAIN}:{suffix}_{stats_key}".lower()
+
+
 def _metadata(statistic_id: str, name: str) -> StatisticMetaData:
     return StatisticMetaData(
-        source="recorder",
+        # External statistics must name the integration as source, not "recorder".
+        source=DOMAIN,
         statistic_id=statistic_id,
         name=name,
         unit_of_measurement=None,
+        # Plain counts, no unit converter applies.
+        unit_class=None,
         has_mean=True,
         has_sum=False,
         mean_type=StatisticMeanType.ARITHMETIC,
@@ -77,6 +89,6 @@ def async_import_activity_stats(
         _LOGGER.debug("Writing %d %s rows to statistics", len(rows), suffix)
         async_add_external_statistics(
             hass,
-            _metadata(f"{DOMAIN}:{suffix}_{stats_key}", name),
+            _metadata(_statistic_id(suffix, stats_key), name),
             rows,
         )

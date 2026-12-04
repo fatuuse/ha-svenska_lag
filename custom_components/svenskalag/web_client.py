@@ -27,7 +27,7 @@ from homeassistant.util import dt as dt_util
 
 from .admin_page import parse_admin_page
 from .api import SvenskalagAuthError, SvenskalagError
-from .const import PRESENCE_DAYS, SmsRecipientType
+from .const import DETAIL_LOOKAHEAD_DAYS, SmsRecipientType
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -212,6 +212,23 @@ def _parse_activity_page(html: str) -> tuple[dict[str, Any], list[dict[str, Any]
     if not isinstance(schedules, list):
         raise SvenskalagError("Aktivitetssidans data saknar schemalista")
     return data, schedules
+
+
+def _has_schedule_within(
+    schedules: list[dict[str, Any]], now: datetime, tz: Any
+) -> bool:
+    """Whether at least one occurrence starts within DETAIL_LOOKAHEAD_DAYS.
+
+    Series with none are far enough out that their invite rows are not worth
+    an extra request: _map_schedule falls back to the schedule's own
+    `firstInvite` field, already on the page we already fetched.
+    """
+    cutoff = now + timedelta(days=DETAIL_LOOKAHEAD_DAYS)
+    for schedule in schedules:
+        start_iso = _to_aware_iso(schedule.get("scheduleDate"), tz)
+        if start_iso is not None and datetime.fromisoformat(start_iso) <= cutoff:
+            return True
+    return False
 
 
 def _map_schedule(
@@ -831,6 +848,9 @@ class SvenskalagWebClient:
         self._username = username
         self._password = password
         self._logged_in = False
+        # The page fetched to verify a fresh login, reused by the first
+        # matching month lookup below instead of being fetched twice.
+        self._verified_month_cache: tuple[int, int, str, str] | None = None
         # Step-by-step report from the last update. Shown in diagnostics.
         self.last_report: dict[str, Any] = {}
 
@@ -894,13 +914,21 @@ class SvenskalagWebClient:
         if not self._is_authenticated(final_url, html):
             raise SvenskalagAuthError("Inloggningen godkändes inte av sajten")
         self._logged_in = True
+        # The caller is about to fetch this same month again; hand it the page
+        # we just verified with instead of making it fetch it a second time.
+        self._verified_month_cache = (today.year, today.month, final_url, html)
         _LOGGER.debug("Login accepted for team %s on %s", self._team_slug, self._domain)
 
     async def _fetch_month_links(
         self, year: int, month: int, report: dict[str, Any]
     ) -> list[str]:
         url = self._month_url(year, month)
-        final_url, html = await self._fetch(url)
+        cached = self._verified_month_cache
+        self._verified_month_cache = None  # one-time reuse only
+        if cached is not None and cached[0] == year and cached[1] == month:
+            final_url, html = cached[2], cached[3]
+        else:
+            final_url, html = await self._fetch(url)
         relogin = False
         if not self._is_authenticated(final_url, html):
             # The session may have expired. Log in once more and retry.
@@ -1194,8 +1222,9 @@ class SvenskalagWebClient:
             await self.async_login()
 
         tz = dt_util.get_default_time_zone()
+        now = dt_util.now()
         report: dict[str, Any] = {
-            "started": dt_util.now().isoformat(),
+            "started": now.isoformat(),
             "range": [start.isoformat(), end.isoformat()],
             "months": [],
             "links_total": 0,
@@ -1240,9 +1269,15 @@ class SvenskalagWebClient:
                 _LOGGER.warning("Skipping activity %s: %s", activity_id, err)
                 continue
 
-            invite_info = await self._async_invite_info(activity_id)
+            needs_invite_info = _has_schedule_within(schedules, now, tz)
+            invite_info = (
+                await self._async_invite_info(activity_id) if needs_invite_info else {}
+            )
             page_report.update(
-                ok=True, occurrences=len(schedules), invites=len(invite_info)
+                ok=True,
+                occurrences=len(schedules),
+                invites=len(invite_info),
+                invite_fetch_skipped=not needs_invite_info,
             )
             for schedule in schedules:
                 schedule_id = schedule.get("id")
@@ -1269,13 +1304,12 @@ class SvenskalagWebClient:
                     report["dropped"]["out_of_range"] += 1
 
         # Attendance is only read for upcoming activities, to limit requests.
-        now = dt_util.now()
         for activity in activities:
             starts = datetime.fromisoformat(activity["startsAt"])
             if (
                 activity["isCancelled"]
                 or starts < now
-                or starts > now + timedelta(days=PRESENCE_DAYS)
+                or starts > now + timedelta(days=DETAIL_LOOKAHEAD_DAYS)
             ):
                 continue
             count, breakdown = await self._async_attendance(activity["id"])
