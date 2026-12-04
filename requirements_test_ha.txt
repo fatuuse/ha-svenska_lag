@@ -1,0 +1,3 @@
+# Real Home Assistant test harness for tests_ha/. Pins homeassistant,
+# pytest and pytest-asyncio to matching versions by itself.
+pytest-homeassistant-custom-component

@@ -7,7 +7,7 @@ Read-only integration mot Svenskalags officiella API. Hämtar dina kommande akti
 | Entitet | Typ | Beskrivning |
 |---|---|---|
 | Nästa aktivitet | Sensor (timestamp) | Starttid för nästa aktivitet. Detaljer som titel, lag, motståndare, plats och samling finns som attribut. |
-| Kommande aktiviteter | Sensor | Antal kommande, ej inställda aktiviteter de närmaste 60 dagarna. |
+| Kommande aktiviteter | Sensor | Antal kommande, ej inställda aktiviteter i hela kalenderfönstret (ca 180 dagar). |
 | Svar krävs | Binär sensor | På när det finns en kallelse utan svar och svarsfristen inte har gått ut. Listar aktiviteterna med länk till svarssidan. |
 | Kallelse saknas | Binär sensor | På när en kommande aktivitet inom 14 dagar saknar en utskickad kallelse. Listar aktiviteterna med titel, typ och planerat utskicksdatum (om känt). Går igenom *alla* kommande aktiviteter, inte bara nästa träning/match. |
 | Poäng (aktuell säsong) | Sensor | Poäng i den aktuella säsongen, från lagets egen statistiksida. Matcher, vinster, oavgjorda, förluster, segrar efter förlängning och målskillnad som attribut. Okänt innan säsongen har någon poäng. |
@@ -178,6 +178,21 @@ Sensorerna *Anmälda nästa träning* och *Anmälda nästa match* har attributen
 
 ## Kalender
 
-Kalendern visar aktiviteter ett helt säsongsfönster framåt, cirka 180 dagar. Närvaro läses för de aktiviteter som ligger inom 60 dagar, eftersom den kräver ett eget anrop per aktivitet. Längre fram visas kalenderhändelsen utan antal anmälda.
+Kalendern visar aktiviteter ett helt säsongsfönster framåt, cirka 180 dagar. Vid webbinloggning läses närvaro och kallelsedetaljer bara för de aktiviteter/serier som ligger inom 4 veckor, eftersom vardera kräver ett eget anrop. Längre fram visas kalenderhändelsen utan antal anmälda, och kallelsedatumet kommer då från aktivitetssidans egna uppgifter istället för utskickslistan (något mindre exakt, men kräver inget extra anrop).
 
-Kallelse och antal anmälda visas i kalenderhändelsens beskrivning när de är kända. Kallelsedatum, mottagare och planerade automatiska kallelser läses från sajtens utskickslista per serie (`inviteRows`), samma källa som kallelsens status på sajten. Visas ingen kallelse har den inte registrerats där.
+Kallelse och antal anmälda visas i kalenderhändelsens beskrivning när de är kända. Kallelsedatum, mottagare och planerade automatiska kallelser läses från sajtens utskickslista per serie (`inviteRows`) när aktiviteten ligger inom 4 veckor, annars från serien på aktivitetssidan. Visas ingen kallelse har den inte registrerats där.
+
+## Utveckling och tester
+
+Två testsviter, som körs var för sig:
+
+- `tests/` – snabba enhetstester där Home Assistant ersätts av stubbar. Körs med `uv sync --group test && uv run pytest`.
+- `tests_ha/` – integrationstester mot en riktig Home Assistant via [pytest-homeassistant-custom-component](https://github.com/MatthewFlamm/pytest-homeassistant-custom-component): config flow, reauth, options, lag (subentries), uppsättning av posten, entiteter, statistik, felhantering och repairs. Kräver en nyare Python (se `tests.yml`):
+
+  ```bash
+  uv venv --python 3.14 .venv-ha
+  uv pip install --python .venv-ha -r requirements_test_ha.txt
+  .venv-ha/bin/python -m pytest tests_ha
+  ```
+
+Ingen av sviterna går mot Svenskalag på riktigt; alla anrop mockas och testdata är påhittad.
