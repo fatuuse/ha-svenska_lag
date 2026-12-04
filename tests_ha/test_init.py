@@ -1,0 +1,215 @@
+"""Setup, entities, statistics, errors and unload, against a real Home Assistant."""
+
+from __future__ import annotations
+
+from unittest.mock import AsyncMock
+
+import pytest
+from homeassistant.components.recorder import get_instance
+from homeassistant.components.recorder.statistics import list_statistic_ids
+from homeassistant.config_entries import SOURCE_REAUTH, ConfigEntryState
+from homeassistant.core import HomeAssistant
+from homeassistant.helpers import entity_registry as er
+from homeassistant.helpers import issue_registry as ir
+from pytest_homeassistant_custom_component.common import MockConfigEntry
+from pytest_homeassistant_custom_component.components.recorder.common import (
+    async_wait_recording_done,
+)
+
+from custom_components.svenskalag.api import SvenskalagAuthError, SvenskalagError
+from custom_components.svenskalag.const import (
+    CONF_DOMAIN,
+    CONF_PASSWORD,
+    CONF_TEAM_SLUG,
+    CONF_USERNAME,
+    DOMAIN,
+    ISSUE_LEGACY_ENTRY_FORMAT,
+    SERVICE_SEND_SMS,
+)
+
+from .conftest import TEST_DOMAIN, TEST_PASSWORD, TEST_SLUG, TEST_USERNAME
+
+
+async def _setup(hass: HomeAssistant, entry: MockConfigEntry) -> None:
+    entry.add_to_hass(hass)
+    await hass.config_entries.async_setup(entry.entry_id)
+    await hass.async_block_till_done()
+
+
+def _state(hass: HomeAssistant, platform: str, unique_id: str) -> str:
+    entity_id = er.async_get(hass).async_get_entity_id(platform, DOMAIN, unique_id)
+    assert entity_id is not None, f"no {platform} with unique_id {unique_id}"
+    state = hass.states.get(entity_id)
+    assert state is not None, f"{entity_id} has no state"
+    return state.state
+
+
+# --- Person key ---------------------------------------------------------------
+
+
+async def test_person_key_entry_sets_up_and_unloads(
+    hass: HomeAssistant, mock_api: AsyncMock, token_entry: MockConfigEntry
+) -> None:
+    await _setup(hass, token_entry)
+    assert token_entry.state is ConfigEntryState.LOADED
+    mock_api.assert_awaited_once()
+
+    key = token_entry.entry_id
+    # 101 and 102 are upcoming; 103 has already happened.
+    assert _state(hass, "sensor", f"{key}_upcoming_count") == "2"
+    # 102 is a match within 14 days without an invitation.
+    assert _state(hass, "binary_sensor", f"{key}_missing_invite") == "on"
+    # Person key only: replies and membership. Web only: news, stats, admin.
+    registry = er.async_get(hass)
+    assert registry.async_get_entity_id(
+        "sensor", DOMAIN, f"{key}_unanswered_invitations"
+    )
+    assert registry.async_get_entity_id("sensor", DOMAIN, f"{key}_card_valid_until")
+    assert not registry.async_get_entity_id("sensor", DOMAIN, f"{key}_latest_news")
+    assert not registry.async_get_entity_id("sensor", DOMAIN, f"{key}_sms_free")
+
+    assert await hass.config_entries.async_unload(token_entry.entry_id)
+    await hass.async_block_till_done()
+    assert token_entry.state is ConfigEntryState.NOT_LOADED
+
+
+async def test_statistics_are_written(
+    hass: HomeAssistant,
+    mock_api: AsyncMock,
+    token_entry: MockConfigEntry,
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    """The past activity (103) gives one value per series in the recorder.
+
+    Regression: the ids used to include the uppercase entry id and the
+    source was "recorder", so Home Assistant rejected every write.
+    """
+    await _setup(hass, token_entry)
+    await hass.async_start()
+    await async_wait_recording_done(hass)
+
+    assert "Could not write statistics" not in caplog.text
+    ids = {
+        item["statistic_id"]
+        for item in await get_instance(hass).async_add_executor_job(
+            list_statistic_ids, hass
+        )
+    }
+    key = token_entry.entry_id.lower()
+    assert f"{DOMAIN}:attending_{key}" in ids
+    assert f"{DOMAIN}:invited_{key}" in ids
+
+    assert await hass.config_entries.async_unload(token_entry.entry_id)
+    await hass.async_block_till_done()
+
+
+# --- Username and password ----------------------------------------------------
+
+
+async def test_web_entry_gets_one_device_per_team(
+    hass: HomeAssistant, mock_web_client: AsyncMock, web_entry: MockConfigEntry
+) -> None:
+    await _setup(hass, web_entry)
+    assert web_entry.state is ConfigEntryState.LOADED
+
+    (subentry_id,) = web_entry.subentries
+    assert _state(hass, "sensor", f"{subentry_id}_upcoming_count") == "2"
+    registry = er.async_get(hass)
+    entity_id = registry.async_get_entity_id(
+        "sensor", DOMAIN, f"{subentry_id}_upcoming_count"
+    )
+    assert entity_id is not None
+    entity = registry.async_get(entity_id)
+    assert entity is not None
+    assert entity.config_subentry_id == subentry_id
+    # Web only: news and admin numbers. Person key only: replies.
+    assert registry.async_get_entity_id("sensor", DOMAIN, f"{subentry_id}_latest_news")
+    assert registry.async_get_entity_id(
+        "sensor", DOMAIN, f"{subentry_id}_pending_invites"
+    )
+    assert not registry.async_get_entity_id(
+        "sensor", DOMAIN, f"{subentry_id}_unanswered_invitations"
+    )
+
+    assert await hass.config_entries.async_unload(web_entry.entry_id)
+    await hass.async_block_till_done()
+    assert web_entry.state is ConfigEntryState.NOT_LOADED
+
+
+async def test_refresh_button_fetches_again(
+    hass: HomeAssistant, mock_web_client: AsyncMock, web_entry: MockConfigEntry
+) -> None:
+    await _setup(hass, web_entry)
+    (subentry_id,) = web_entry.subentries
+    entity_id = er.async_get(hass).async_get_entity_id(
+        "button", DOMAIN, f"{subentry_id}_refresh_data"
+    )
+    assert entity_id is not None
+    calls = mock_web_client.await_count
+
+    await hass.services.async_call(
+        "button", "press", {"entity_id": entity_id}, blocking=True
+    )
+    await hass.async_block_till_done()
+    assert mock_web_client.await_count > calls
+
+    assert await hass.config_entries.async_unload(web_entry.entry_id)
+    await hass.async_block_till_done()
+
+
+# --- Errors -------------------------------------------------------------------
+
+
+async def test_rejected_login_starts_reauth(
+    hass: HomeAssistant, mock_api: AsyncMock, token_entry: MockConfigEntry
+) -> None:
+    mock_api.side_effect = SvenskalagAuthError("nej")
+    await _setup(hass, token_entry)
+
+    assert token_entry.state is ConfigEntryState.SETUP_ERROR
+    flows = hass.config_entries.flow.async_progress()
+    assert len(flows) == 1
+    assert flows[0]["context"]["source"] == SOURCE_REAUTH
+
+
+async def test_unreachable_site_retries_setup(
+    hass: HomeAssistant, mock_api: AsyncMock, token_entry: MockConfigEntry
+) -> None:
+    mock_api.side_effect = SvenskalagError("nere")
+    await _setup(hass, token_entry)
+    assert token_entry.state is ConfigEntryState.SETUP_RETRY
+
+
+async def test_legacy_entry_format_raises_repair_issue(hass: HomeAssistant) -> None:
+    """Old entries had one team per entry. They can't be set up any more."""
+    legacy = MockConfigEntry(
+        domain=DOMAIN,
+        title="Gammal post",
+        data={
+            CONF_DOMAIN: TEST_DOMAIN,
+            CONF_USERNAME: TEST_USERNAME,
+            CONF_PASSWORD: TEST_PASSWORD,
+            CONF_TEAM_SLUG: TEST_SLUG,
+        },
+    )
+    await _setup(hass, legacy)
+
+    assert legacy.state is ConfigEntryState.SETUP_ERROR
+    issue = ir.async_get(hass).async_get_issue(
+        DOMAIN, f"{ISSUE_LEGACY_ENTRY_FORMAT}_{legacy.entry_id}"
+    )
+    assert issue is not None
+    assert issue.translation_key == ISSUE_LEGACY_ENTRY_FORMAT
+
+
+# --- Services -----------------------------------------------------------------
+
+
+async def test_send_sms_service_is_registered(
+    hass: HomeAssistant, mock_api: AsyncMock, token_entry: MockConfigEntry
+) -> None:
+    await _setup(hass, token_entry)
+    assert hass.services.has_service(DOMAIN, SERVICE_SEND_SMS)
+
+    assert await hass.config_entries.async_unload(token_entry.entry_id)
+    await hass.async_block_till_done()
