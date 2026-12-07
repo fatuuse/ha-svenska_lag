@@ -1,0 +1,55 @@
+# Notis för alla inlagda lag och hallar: avspark, mål, assist, utvisning,
+# periodpaus, slutsignal och ändrad match. Eventets "name" visar vilket lag
+# eller vilken hall det gäller.
+#
+# Mål, assist och utvisning kräver att "Skicka matchhändelser" är på i
+# integrationens alternativ (standard för lag, av för hallar).
+# Byt notify.mobile_app_min_telefon mot din notistjänst.
+alias: Innebandy – notiser för alla lag
+mode: queued
+max: 20
+triggers:
+  - trigger: event
+    event_type: innebandy_match_event
+  - trigger: event
+    event_type: innebandy_match_changed
+variables:
+  d: "{{ trigger.event.data }}"
+  typ: "{{ d.type if trigger.event.event_type == 'innebandy_match_event' else 'match_changed' }}"
+  rubrik: >-
+    {{ {
+      'match_started': '🏑 Avspark',
+      'goal': '🥅 Mål',
+      'assist': '🅰️ Assist',
+      'penalty': '⛔ Utvisning',
+      'period_ended': '⏸️ Periodpaus',
+      'period_started': '▶️ Periodstart',
+      'match_ended': '🏁 Slutsignal',
+      'match_changed': '📅 Matchändring',
+    }[typ] }} – {{ d.name }}
+  text: >-
+    {% if typ in ['goal', 'assist'] %}
+      {{ d.player }} ({{ d.team }}) · {{ d.match }} {{ d.score }} · period {{ d.period }} {{ d.time }}
+    {% elif typ == 'penalty' %}
+      {{ d.player or 'Okänd spelare' }} ({{ d.team }}){{ ' – ' ~ d.penalty if d.penalty }} · {{ d.match }} · period {{ d.period }} {{ d.time }}
+    {% elif typ == 'match_changed' %}
+      {{ d.match }}:
+      {% if d.change == 'time' %}ny tid {{ as_local(as_datetime(d.new)).strftime('%a %d/%m %H:%M') if d.new else 'ej bestämd' }}
+      {% elif d.change == 'venue' %}ny hall {{ d.new }}
+      {% elif d.change == 'cancelled' %}inställd
+      {% else %}uppskjuten{% endif %}
+    {% else %}
+      {{ d.match }}{{ ' ' ~ d.score if d.score }}
+    {% endif %}
+conditions:
+  # Ta bort typer du inte vill ha notis om.
+  - condition: template
+    value_template: >-
+      {{ typ in ['match_started', 'goal', 'penalty', 'match_ended', 'match_changed'] }}
+actions:
+  - action: notify.mobile_app_min_telefon
+    data:
+      title: "{{ rubrik }}"
+      message: "{{ text | trim }}"
+      data:
+        tag: "innebandy-{{ d.match_id }}"

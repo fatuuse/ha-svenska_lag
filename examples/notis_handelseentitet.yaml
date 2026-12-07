@@ -1,0 +1,28 @@
+# Samma sak via händelseentiteterna (en per lag/hall, t.ex.
+# event.testlag_a_matchhandelser). Kan även byggas i automationsredigeraren:
+# Utlösare → Entitet → Händelse → välj entitet och händelsetyp.
+# Byt entiteterna mot dina och notify.mobile_app_min_telefon mot din notistjänst.
+alias: Innebandy – mål och slutsignal (händelseentitet)
+mode: queued
+triggers:
+  - trigger: state
+    entity_id:
+      - event.testlag_a_matchhandelser
+      - event.testhallen_matchhandelser
+    not_to:
+      - unavailable
+      - unknown
+conditions:
+  - condition: template
+    value_template: >-
+      {{ trigger.to_state.attributes.event_type in ['goal', 'match_ended'] }}
+actions:
+  - action: notify.mobile_app_min_telefon
+    data:
+      title: >-
+        {{ 'Mål' if trigger.to_state.attributes.event_type == 'goal' else 'Slutsignal' }}
+        – {{ trigger.to_state.attributes.match }}
+      message: >-
+        {% set a = trigger.to_state.attributes %}
+        {% if a.event_type == 'goal' %}{{ a.player }} ({{ a.team }}) · {{ a.score }}
+        {% else %}Slutresultat {{ a.score }}{% endif %}

@@ -1,0 +1,64 @@
+# Dashboardkort för ett lag: nästa match, pågående match, senaste resultat
+# och tabell, plus en knapp som uppdaterar direkt.
+#
+# Lägg till: Redigera dashboard → Lägg till kort → Manuellt, klistra in.
+# Byt "testlag_a" mot början av dina entitets-ID:n (t.ex. sensor.testlag_a_next_match)
+# och "testserien" mot tävlingen i tabellsensorns ID.
+type: vertical-stack
+cards:
+  - type: markdown
+    title: Innebandy
+    content: >-
+      {% set lag = 'testlag_a' %}
+      {% set nasta = 'sensor.' ~ lag ~ '_next_match' %}
+      {% set live = 'sensor.' ~ lag ~ '_live_match' %}
+      {% set senast = 'sensor.' ~ lag ~ '_last_result' %}
+
+      {% if states(live) not in ['unknown', 'unavailable'] %}
+      ### 🔴 {{ state_attr(live, 'match') }}
+      **{{ states(live) }}**
+      {%- if state_attr(live, 'shots_home') is not none %}
+      · skott {{ state_attr(live, 'shots_home') }}–{{ state_attr(live, 'shots_away') }}
+      {%- endif %}
+      {%- if state_attr(live, 'last_goal') %}
+
+      Senaste mål: {{ state_attr(live, 'last_goal') }}
+      {%- endif %}
+      {% endif %}
+
+      {% if states(nasta) not in ['unknown', 'unavailable'] %}
+      **Nästa match:** {{ state_attr(nasta, 'match') }}
+
+      {{ as_local(as_datetime(states(nasta))).strftime('%a %d/%m kl %H:%M') }}
+      · {{ state_attr(nasta, 'venue') }}
+      {%- if state_attr(nasta, 'broadcast_url') %}
+      · [Se matchen]({{ state_attr(nasta, 'broadcast_url') }})
+      {%- endif %}
+      {% else %}
+      Ingen kommande match.
+      {% endif %}
+
+      {% if states(senast) not in ['unknown', 'unavailable'] %}
+      **Senast:** {{ states(senast) }}
+      {%- set utfall = state_attr(senast, 'outcome') %}
+      {%- if utfall %} {{ {'win': '✅', 'draw': '➖', 'loss': '❌'}[utfall] }}{% endif %}
+      {% endif %}
+
+  - type: markdown
+    title: Tabell
+    content: >-
+      {% set tabell = 'sensor.testlag_a_standings_testserien' %}
+      | # | Lag | M | P | +/- |
+      |---:|---|---:|---:|---:|
+      {% for rad in state_attr(tabell, 'table') or [] -%}
+      | {{ rad.position }} | {{ rad.team }} | {{ rad.played }} | {{ rad.points }} | {{ rad.goal_diff }} |
+      {% endfor %}
+
+  - type: button
+    name: Uppdatera nu
+    icon: mdi:refresh
+    tap_action:
+      action: perform-action
+      perform_action: innebandy.refresh
+      data:
+        include_standings: true

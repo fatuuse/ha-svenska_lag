@@ -1,1 +1,20 @@
-
+# Lägg i automations.yaml eller klistra in via YAML-läget i automationsredigeraren.
+alias: Innebandy – Spelare Test gör mål eller assist
+mode: queued
+triggers:
+  - trigger: event
+    event_type: innebandy_match_event
+    event_data:
+      player: "Spelare Test"
+conditions:
+  - condition: template
+    value_template: "{{ trigger.event.data.type in ['goal', 'assist'] }}"
+actions:
+  - action: notify.mobile_app_min_telefon
+    data:
+      title: >
+        {{ 'Mål!' if trigger.event.data.type == 'goal' else 'Assist!' }}
+      message: >
+        {{ trigger.event.data.player }}
+        {{ 'gjorde mål' if trigger.event.data.type == 'goal' else 'fick en assist' }}
+        – {{ trigger.event.data.match }} {{ trigger.event.data.score }}

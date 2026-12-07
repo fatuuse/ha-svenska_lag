@@ -1,0 +1,29 @@
+# Notis vid slutsignal med resultat, och blinka en lampa vid varje mål.
+alias: Innebandy – slutsignal och mål
+mode: queued
+triggers:
+  - trigger: event
+    event_type: innebandy_match_event
+    event_data:
+      type: match_ended
+    id: slut
+  - trigger: event
+    event_type: innebandy_match_event
+    event_data:
+      type: goal
+    id: mal
+actions:
+  - choose:
+      - conditions: "{{ trigger.id == 'slut' }}"
+        sequence:
+          - action: notify.mobile_app_min_telefon
+            data:
+              title: Slutsignal
+              message: "{{ trigger.event.data.match }} {{ trigger.event.data.score }}"
+      - conditions: "{{ trigger.id == 'mal' }}"
+        sequence:
+          - action: light.turn_on
+            target:
+              entity_id: light.vardagsrum
+            data:
+              flash: short

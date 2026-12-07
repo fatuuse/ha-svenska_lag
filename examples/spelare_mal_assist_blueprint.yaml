@@ -1,0 +1,54 @@
+blueprint:
+  name: Innebandy – notis vid mål eller assist
+  description: >
+    Skickar en notis när en vald spelare gör mål eller assist.
+    Kräver att Innebandy-integrationen skickar eventet innebandy_match_event.
+  domain: automation
+  input:
+    player:
+      name: Spelare
+      description: Spelarens namn exakt som i Ibis, eller spelar-ID.
+      selector:
+        text:
+    notify_service:
+      name: Notistjänst
+      description: T.ex. notify.mobile_app_min_telefon
+      default: notify.notify
+      selector:
+        text:
+    include_assists:
+      name: Notis även vid assist
+      default: true
+      selector:
+        boolean:
+
+mode: queued
+max: 10
+
+triggers:
+  - trigger: event
+    event_type: innebandy_match_event
+
+variables:
+  player: !input player
+  include_assists: !input include_assists
+  notify_service: !input notify_service
+  event: "{{ trigger.event.data }}"
+  is_player: >
+    {{ event.player == player or (event.player_id | string) == (player | string) }}
+  is_wanted_type: >
+    {{ event.type == 'goal' or (event.type == 'assist' and include_assists) }}
+
+conditions:
+  - condition: template
+    value_template: "{{ is_player and is_wanted_type }}"
+
+actions:
+  - action: "{{ notify_service }}"
+    data:
+      title: >
+        {{ '🏑 Mål!' if event.type == 'goal' else '🅰️ Assist!' }}
+      message: >
+        {{ event.player }} ({{ event.team }})
+        {{ 'gjorde mål' if event.type == 'goal' else 'fick en assist' }}
+        – {{ event.match }} {{ event.score }}, period {{ event.period }} {{ event.time }}

@@ -1,0 +1,17 @@
+# Notis när en bevakad match flyttas, byter hall, ställs in eller skjuts upp.
+alias: Innebandy – matchändring
+mode: queued
+triggers:
+  - trigger: event
+    event_type: innebandy_match_changed
+actions:
+  - action: notify.mobile_app_min_telefon
+    data:
+      title: Matchändring
+      message: >
+        {% set d = trigger.event.data %}
+        {{ d.match }}:
+        {% if d.change == 'time' %}ny tid {{ as_local(as_datetime(d.new)).strftime('%a %d/%m %H:%M') if d.new else 'ej bestämd' }}
+        {% elif d.change == 'venue' %}ny hall {{ d.new }}
+        {% elif d.change == 'cancelled' %}inställd
+        {% else %}uppskjuten{% endif %}
