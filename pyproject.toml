@@ -1,5 +1,5 @@
 [project]
-name = "svenskalag"
+name = "innebandy"
 version = "0.0.0"
 requires-python = ">=3.11"
 
@@ -11,17 +11,28 @@ test = [
     "pytest-asyncio",
     "aiohttp",
 ]
+test-ha = [
+    "pytest-homeassistant-custom-component",
+    "mypy",
+]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+asyncio_mode = "auto"
 
 [tool.ruff]
 target-version = "py311"
 
 [tool.mypy]
 python_version = "3.11"
+strict = true
 ignore_missing_imports = true
+# Strikt typning kräver Home Assistants typer. Hela paketet kontrolleras i
+# CI-jobbet pytest-ha (där HA är installerat); quality-jobbet kontrollerar
+# bara modulerna som saknar HA-importer.
 
-[tool.pytest.ini_options]
-# tests/ (Home Assistant stubbed) is the default. tests_ha/ needs the real
-# Home Assistant and runs on its own: pytest tests_ha
-testpaths = ["tests"]
-# Required by pytest-homeassistant-custom-component; harmless for tests/.
-asyncio_mode = "auto"
+[tool.ruff.lint.isort]
+known-first-party = ["custom_components"]
+# Ange uttryckligen: annars kan ruff klassa dem olika beroende på vad som är
+# installerat (lokalt utan Home Assistant, i CI med).
+known-third-party = ["homeassistant", "pytest_homeassistant_custom_component"]
