@@ -1,215 +1,336 @@
-"""Setup, entities, statistics, errors and unload, against a real Home Assistant."""
+"""Setup, unload, sensorer, kalender, repairs och diagnostik."""
 
 from __future__ import annotations
 
+from dataclasses import replace
+from datetime import timedelta
 from unittest.mock import AsyncMock
 
 import pytest
-from homeassistant.components.recorder import get_instance
-from homeassistant.components.recorder.statistics import list_statistic_ids
-from homeassistant.config_entries import SOURCE_REAUTH, ConfigEntryState
+from homeassistant.config_entries import ConfigEntryState
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers import entity_registry as er
 from homeassistant.helpers import issue_registry as ir
-from pytest_homeassistant_custom_component.common import MockConfigEntry
-from pytest_homeassistant_custom_component.components.recorder.common import (
-    async_wait_recording_done,
+from homeassistant.util import dt as dt_util
+from pytest_homeassistant_custom_component.common import (
+    MockConfigEntry,
+    async_capture_events,
 )
+from pytest_homeassistant_custom_component.components.diagnostics import (
+    get_diagnostics_for_config_entry,
+)
+from pytest_homeassistant_custom_component.typing import ClientSessionGenerator
 
-from custom_components.svenskalag.api import SvenskalagAuthError, SvenskalagError
-from custom_components.svenskalag.const import (
-    CONF_DOMAIN,
-    CONF_PASSWORD,
-    CONF_TEAM_SLUG,
-    CONF_USERNAME,
+from custom_components.innebandy.const import (
+    CONF_EVENTS,
+    CONF_OBJECT_ID,
+    CONF_OBJECT_NAME,
+    CONF_PLAYERS,
+    CONF_TYPE,
     DOMAIN,
-    ISSUE_LEGACY_ENTRY_FORMAT,
-    SERVICE_SEND_SMS,
+    EVENT_MATCH_CHANGED,
+    EVENT_MATCH_EVENT,
+    MatchStatus,
+)
+from custom_components.innebandy.exceptions import IbisApiError, IbisConnectionError
+from custom_components.innebandy.models import (
+    GoalEvent,
+    MatchDetail,
+    Standings,
+    StandingsRow,
+    TeamInfo,
 )
 
-from .conftest import TEST_DOMAIN, TEST_PASSWORD, TEST_SLUG, TEST_USERNAME
+from .conftest import make_match
 
 
-async def _setup(hass: HomeAssistant, entry: MockConfigEntry) -> None:
-    entry.add_to_hass(hass)
-    await hass.config_entries.async_setup(entry.entry_id)
-    await hass.async_block_till_done()
-
-
-def _state(hass: HomeAssistant, platform: str, unique_id: str) -> str:
-    entity_id = er.async_get(hass).async_get_entity_id(platform, DOMAIN, unique_id)
-    assert entity_id is not None, f"no {platform} with unique_id {unique_id}"
-    state = hass.states.get(entity_id)
-    assert state is not None, f"{entity_id} has no state"
-    return state.state
-
-
-# --- Person key ---------------------------------------------------------------
-
-
-async def test_person_key_entry_sets_up_and_unloads(
-    hass: HomeAssistant, mock_api: AsyncMock, token_entry: MockConfigEntry
-) -> None:
-    await _setup(hass, token_entry)
-    assert token_entry.state is ConfigEntryState.LOADED
-    mock_api.assert_awaited_once()
-
-    key = token_entry.entry_id
-    # 101 and 102 are upcoming; 103 has already happened.
-    assert _state(hass, "sensor", f"{key}_upcoming_count") == "2"
-    # 102 is a match within 14 days without an invitation.
-    assert _state(hass, "binary_sensor", f"{key}_missing_invite") == "on"
-    # Person key only: replies and membership. Web only: news, stats, admin.
-    registry = er.async_get(hass)
-    assert registry.async_get_entity_id(
-        "sensor", DOMAIN, f"{key}_unanswered_invitations"
-    )
-    assert registry.async_get_entity_id("sensor", DOMAIN, f"{key}_card_valid_until")
-    assert not registry.async_get_entity_id("sensor", DOMAIN, f"{key}_latest_news")
-    assert not registry.async_get_entity_id("sensor", DOMAIN, f"{key}_sms_free")
-
-    assert await hass.config_entries.async_unload(token_entry.entry_id)
-    await hass.async_block_till_done()
-    assert token_entry.state is ConfigEntryState.NOT_LOADED
-
-
-async def test_statistics_are_written(
-    hass: HomeAssistant,
-    mock_api: AsyncMock,
-    token_entry: MockConfigEntry,
-    caplog: pytest.LogCaptureFixture,
-) -> None:
-    """The past activity (103) gives one value per series in the recorder.
-
-    Regression: the ids used to include the uppercase entry id and the
-    source was "recorder", so Home Assistant rejected every write.
-    """
-    await _setup(hass, token_entry)
-    await hass.async_start()
-    await async_wait_recording_done(hass)
-
-    assert "Could not write statistics" not in caplog.text
-    ids = {
-        item["statistic_id"]
-        for item in await get_instance(hass).async_add_executor_job(
-            list_statistic_ids, hass
-        )
-    }
-    key = token_entry.entry_id.lower()
-    assert f"{DOMAIN}:attending_{key}" in ids
-    assert f"{DOMAIN}:invited_{key}" in ids
-
-    assert await hass.config_entries.async_unload(token_entry.entry_id)
-    await hass.async_block_till_done()
-
-
-# --- Username and password ----------------------------------------------------
-
-
-async def test_web_entry_gets_one_device_per_team(
-    hass: HomeAssistant, mock_web_client: AsyncMock, web_entry: MockConfigEntry
-) -> None:
-    await _setup(hass, web_entry)
-    assert web_entry.state is ConfigEntryState.LOADED
-
-    (subentry_id,) = web_entry.subentries
-    assert _state(hass, "sensor", f"{subentry_id}_upcoming_count") == "2"
-    registry = er.async_get(hass)
-    entity_id = registry.async_get_entity_id(
-        "sensor", DOMAIN, f"{subentry_id}_upcoming_count"
-    )
-    assert entity_id is not None
-    entity = registry.async_get(entity_id)
-    assert entity is not None
-    assert entity.config_subentry_id == subentry_id
-    # Web only: news and admin numbers. Person key only: replies.
-    assert registry.async_get_entity_id("sensor", DOMAIN, f"{subentry_id}_latest_news")
-    assert registry.async_get_entity_id(
-        "sensor", DOMAIN, f"{subentry_id}_pending_invites"
-    )
-    assert not registry.async_get_entity_id(
-        "sensor", DOMAIN, f"{subentry_id}_unanswered_invitations"
-    )
-
-    assert await hass.config_entries.async_unload(web_entry.entry_id)
-    await hass.async_block_till_done()
-    assert web_entry.state is ConfigEntryState.NOT_LOADED
-
-
-async def test_refresh_button_fetches_again(
-    hass: HomeAssistant, mock_web_client: AsyncMock, web_entry: MockConfigEntry
-) -> None:
-    await _setup(hass, web_entry)
-    (subentry_id,) = web_entry.subentries
-    entity_id = er.async_get(hass).async_get_entity_id(
-        "button", DOMAIN, f"{subentry_id}_refresh_data"
-    )
-    assert entity_id is not None
-    calls = mock_web_client.await_count
-
-    await hass.services.async_call(
-        "button", "press", {"entity_id": entity_id}, blocking=True
-    )
-    await hass.async_block_till_done()
-    assert mock_web_client.await_count > calls
-
-    assert await hass.config_entries.async_unload(web_entry.entry_id)
-    await hass.async_block_till_done()
-
-
-# --- Errors -------------------------------------------------------------------
-
-
-async def test_rejected_login_starts_reauth(
-    hass: HomeAssistant, mock_api: AsyncMock, token_entry: MockConfigEntry
-) -> None:
-    mock_api.side_effect = SvenskalagAuthError("nej")
-    await _setup(hass, token_entry)
-
-    assert token_entry.state is ConfigEntryState.SETUP_ERROR
-    flows = hass.config_entries.flow.async_progress()
-    assert len(flows) == 1
-    assert flows[0]["context"]["source"] == SOURCE_REAUTH
-
-
-async def test_unreachable_site_retries_setup(
-    hass: HomeAssistant, mock_api: AsyncMock, token_entry: MockConfigEntry
-) -> None:
-    mock_api.side_effect = SvenskalagError("nere")
-    await _setup(hass, token_entry)
-    assert token_entry.state is ConfigEntryState.SETUP_RETRY
-
-
-async def test_legacy_entry_format_raises_repair_issue(hass: HomeAssistant) -> None:
-    """Old entries had one team per entry. They can't be set up any more."""
-    legacy = MockConfigEntry(
+@pytest.fixture
+def entry(hass: HomeAssistant) -> MockConfigEntry:
+    entry = MockConfigEntry(
         domain=DOMAIN,
-        title="Gammal post",
+        unique_id="venue_222222",
+        title="Testhallen",
         data={
-            CONF_DOMAIN: TEST_DOMAIN,
-            CONF_USERNAME: TEST_USERNAME,
-            CONF_PASSWORD: TEST_PASSWORD,
-            CONF_TEAM_SLUG: TEST_SLUG,
+            CONF_TYPE: "venue",
+            CONF_OBJECT_ID: 222222,
+            CONF_OBJECT_NAME: "Testhallen",
         },
     )
-    await _setup(hass, legacy)
-
-    assert legacy.state is ConfigEntryState.SETUP_ERROR
-    issue = ir.async_get(hass).async_get_issue(
-        DOMAIN, f"{ISSUE_LEGACY_ENTRY_FORMAT}_{legacy.entry_id}"
-    )
-    assert issue is not None
-    assert issue.translation_key == ISSUE_LEGACY_ENTRY_FORMAT
+    entry.add_to_hass(hass)
+    return entry
 
 
-# --- Services -----------------------------------------------------------------
-
-
-async def test_send_sms_service_is_registered(
-    hass: HomeAssistant, mock_api: AsyncMock, token_entry: MockConfigEntry
+async def test_setup_och_unload(
+    hass: HomeAssistant, entry: MockConfigEntry, mock_api: dict[str, AsyncMock]
 ) -> None:
-    await _setup(hass, token_entry)
-    assert hass.services.has_service(DOMAIN, SERVICE_SEND_SMS)
-
-    assert await hass.config_entries.async_unload(token_entry.entry_id)
+    assert await hass.config_entries.async_setup(entry.entry_id)
     await hass.async_block_till_done()
+    assert entry.state is ConfigEntryState.LOADED
+
+    next_match = hass.states.get("sensor.testhallen_next_match")
+    assert next_match is not None
+    assert next_match.attributes["home_team"] == "Testlag A"
+    assert hass.states.get("sensor.testhallen_live_match").state == "unknown"
+    assert hass.states.get("calendar.testhallen_calendar") is not None
+
+    assert await hass.config_entries.async_unload(entry.entry_id)
+    assert entry.state is ConfigEntryState.NOT_LOADED
+
+
+async def test_live_match_visar_stallning(
+    hass: HomeAssistant, entry: MockConfigEntry, mock_api: dict[str, AsyncMock]
+) -> None:
+    mock_api["get_venue_matches"].return_value = [
+        make_match(status=MatchStatus.IN_PROGRESS, home_score=2, away_score=1)
+    ]
+    assert await hass.config_entries.async_setup(entry.entry_id)
+    await hass.async_block_till_done()
+
+    assert hass.states.get("sensor.testhallen_live_match").state == "2 – 1"
+
+
+async def test_natverksfel_ger_retry(
+    hass: HomeAssistant, entry: MockConfigEntry, mock_api: dict[str, AsyncMock]
+) -> None:
+    mock_api["get_venue_matches"].side_effect = IbisConnectionError("timeout")
+    await hass.config_entries.async_setup(entry.entry_id)
+
+    assert entry.state is ConfigEntryState.SETUP_RETRY
+
+
+async def test_404_skapar_repairs_issue(
+    hass: HomeAssistant, entry: MockConfigEntry, mock_api: dict[str, AsyncMock]
+) -> None:
+    mock_api["get_venue_matches"].side_effect = IbisApiError(404, "")
+    await hass.config_entries.async_setup(entry.entry_id)
+
+    registry = ir.async_get(hass)
+    assert registry.async_get_issue(DOMAIN, f"object_not_found_{entry.entry_id}")
+
+
+async def test_diagnostik_utan_namn_och_id(
+    hass: HomeAssistant,
+    hass_client: ClientSessionGenerator,
+    entry: MockConfigEntry,
+    mock_api: dict[str, AsyncMock],
+) -> None:
+    assert await hass.config_entries.async_setup(entry.entry_id)
+    await hass.async_block_till_done()
+
+    diag = await get_diagnostics_for_config_entry(hass, hass_client, entry)
+
+    text = str(diag)
+    assert "Testhallen" not in text
+    assert "222222" not in text
+    assert diag["data"]["match_count"] == 1
+    assert diag["entry"]["season_in_use"] == 44
+
+
+def _goal(event_id: int, home: int) -> GoalEvent:
+    return GoalEvent(
+        event_id=event_id,
+        match_id=1,
+        period=1,
+        minute=5,
+        second=0,
+        scorer_id=333333,
+        scorer_name="Spelare Test",
+        assist_id=444444,
+        assist_name="Spelare Assist",
+        team_name="Testlag A",
+        is_home_team=True,
+        home_goals=home,
+        away_goals=0,
+    )
+
+
+async def _refresh(hass: HomeAssistant, entry: MockConfigEntry) -> None:
+    """Kör en uppdatering direkt, oberoende av timern."""
+    await entry.runtime_data.coordinator.async_refresh()
+    await hass.async_block_till_done()
+
+
+async def test_nya_mal_skickar_event_men_inte_gamla(
+    hass: HomeAssistant, entry: MockConfigEntry, mock_api: dict[str, AsyncMock]
+) -> None:
+    mock_api["get_venue_matches"].return_value = [
+        make_match(status=MatchStatus.IN_PROGRESS, home_score=1, away_score=0)
+    ]
+    mock_api["get_match_detail"].return_value = MatchDetail(goals=(_goal(1, 1),))
+    # Hallar har matchhändelser avstängda som standard.
+    hass.config_entries.async_update_entry(entry, options={CONF_EVENTS: True})
+    events = async_capture_events(hass, EVENT_MATCH_EVENT)
+
+    assert await hass.config_entries.async_setup(entry.entry_id)
+    await hass.async_block_till_done()
+    assert events == []  # mål före start skickas inte
+
+    assert mock_api["get_match_detail"].await_count == 1
+    # Nytt mål: ställningen ändras, då hämtas detaljerna igen.
+    mock_api["get_venue_matches"].return_value = [
+        make_match(status=MatchStatus.IN_PROGRESS, home_score=2, away_score=0)
+    ]
+    mock_api["get_match_detail"].return_value = MatchDetail(
+        goals=(_goal(1, 1), _goal(2, 2))
+    )
+    await _refresh(hass, entry)
+    assert mock_api["get_match_detail"].await_count == 2
+
+    coordinator = entry.runtime_data.coordinator
+    assert coordinator.last_update_success, repr(coordinator.last_exception)
+    assert coordinator.data.live_match is not None, "ingen live-match i data"
+    assert coordinator.data.live_attributes.get("last_goal"), (
+        f"matchdetaljer saknas i data: {coordinator.data.live_attributes}"
+    )
+    assert [(e.data["type"], e.data["player"]) for e in events] == [
+        ("goal", "Spelare Test"),
+        ("assist", "Spelare Assist"),
+    ]
+    assert events[0].data["score"] == "2 – 0"
+    # Eventen säger vilken post de kommer från.
+    assert events[0].data["entry_id"] == entry.entry_id
+    assert events[0].data["name"] == "Testhallen"
+    # Händelseentiteten visar senaste händelsen.
+    state = hass.states.get("event.testhallen_match_events")
+    assert state is not None
+    assert state.attributes["event_type"] == "assist"
+    assert state.attributes["player"] == "Spelare Assist"
+
+
+async def test_slutsignal_och_flyttad_match(
+    hass: HomeAssistant, entry: MockConfigEntry, mock_api: dict[str, AsyncMock]
+) -> None:
+    live = make_match(status=MatchStatus.IN_PROGRESS, home_score=1, away_score=0)
+    later = make_match(match_id=2)
+    mock_api["get_venue_matches"].return_value = [live, later]
+    events = async_capture_events(hass, EVENT_MATCH_EVENT)
+    changes = async_capture_events(hass, EVENT_MATCH_CHANGED)
+    assert await hass.config_entries.async_setup(entry.entry_id)
+    await hass.async_block_till_done()
+
+    mock_api["get_venue_matches"].return_value = [
+        replace(live, status=MatchStatus.FINISHED),
+        replace(later, venue="Annan hall"),
+    ]
+    await _refresh(hass, entry)
+
+    assert [e.data["type"] for e in events] == ["match_ended"]
+    assert [(c.data["change"], c.data["new"]) for c in changes] == [
+        ("venue", "Annan hall")
+    ]
+    assert changes[0].data["name"] == "Testhallen"
+    state = hass.states.get("event.testhallen_match_events")
+    assert state.attributes["event_type"] == "match_changed"
+
+
+async def test_lag_tabell_spelare_och_senaste_resultat(
+    hass: HomeAssistant, mock_api: dict[str, AsyncMock]
+) -> None:
+    mock_api["get_team_matches"].return_value = [
+        make_match(
+            status=MatchStatus.FINISHED,
+            dt=dt_util.utcnow() - timedelta(days=1),
+            home_score=4,
+            away_score=2,
+            home_team_id=111111,
+            away_team_id=222222,
+        )
+    ]
+    entry = MockConfigEntry(
+        domain=DOMAIN,
+        unique_id="team_111111",
+        title="Testlag A",
+        data={CONF_TYPE: "team", CONF_OBJECT_ID: 111111, CONF_OBJECT_NAME: "Testlag A"},
+        options={CONF_PLAYERS: [333333]},
+    )
+    entry.add_to_hass(hass)
+
+    assert await hass.config_entries.async_setup(entry.entry_id)
+    await hass.async_block_till_done()
+
+    assert (
+        hass.states.get("sensor.testlag_a_last_result").state
+        == "Testlag A 4 – 2 Testlag B"
+    )
+    last = hass.states.get("sensor.testlag_a_last_result")
+    assert last.attributes["outcome"] == "win"
+    # Senaste utfall är avstängd som standard.
+    assert hass.states.get("sensor.testlag_a_last_outcome") is None
+    outcome = er.async_get(hass).async_get("sensor.testlag_a_last_outcome")
+    assert outcome is not None
+    assert outcome.disabled_by is er.RegistryEntryDisabler.INTEGRATION
+    standings = hass.states.get("sensor.testlag_a_standings_testserien")
+    assert standings.state == "1"
+    assert standings.attributes["points"] == 9
+    squad = hass.states.get("sensor.testlag_a_squad")
+    assert squad.state == "2"
+    assert squad.attributes["players"][0] == {
+        "name": "Spelare Test",
+        "number": 7,
+        "position": "Center",
+        "captain": True,
+        "matches": 3,
+        "goals": 4,
+        "assists": 2,
+        "points": 6,
+    }
+    assert squad.attributes["leaders"] == [
+        {"name": "Ledare Test", "role": "Huvudtränare"}
+    ]
+    player = hass.states.get("sensor.testlag_a_spelare_test")
+    assert player.state == "6"
+    assert player.attributes["goals"] == 4
+
+
+async def test_ny_tavling_ger_ny_tabellsensor(
+    hass: HomeAssistant, mock_api: dict[str, AsyncMock]
+) -> None:
+    def table(competition_id: int, name: str) -> Standings:
+        row = StandingsRow(111111, "Testlag A", 1, 3, 1, 1, 0, 0, 2, 1, 1)
+        return Standings(competition_id, name, (row,))
+
+    mock_api["get_standings"].side_effect = table
+    entry = MockConfigEntry(
+        domain=DOMAIN,
+        unique_id="team_111111",
+        title="Testlag A",
+        data={CONF_TYPE: "team", CONF_OBJECT_ID: 111111, CONF_OBJECT_NAME: "Testlag A"},
+    )
+    entry.add_to_hass(hass)
+    assert await hass.config_entries.async_setup(entry.entry_id)
+    await hass.async_block_till_done()
+    assert hass.states.get("sensor.testlag_a_standings_testserien") is not None
+
+    mock_api["team_info"].return_value = TeamInfo(
+        competitions={900001: "Testserien", 900002: "Testcupen"}
+    )
+    coordinator = entry.runtime_data.coordinator
+    coordinator._slow_fetched_at = None  # tvinga hämtning av tabeller
+    await _refresh(hass, entry)
+
+    assert hass.states.get("sensor.testlag_a_standings_testcupen") is not None
+
+
+async def test_handelser_avstangda_hamtar_inga_detaljer(
+    hass: HomeAssistant, mock_api: dict[str, AsyncMock]
+) -> None:
+    mock_api["get_venue_matches"].return_value = [
+        make_match(status=MatchStatus.IN_PROGRESS, home_score=1, away_score=0)
+    ]
+    entry = MockConfigEntry(
+        domain=DOMAIN,
+        unique_id="venue_222222",
+        title="Testhallen",
+        data={
+            CONF_TYPE: "venue",
+            CONF_OBJECT_ID: 222222,
+            CONF_OBJECT_NAME: "Testhallen",
+        },
+        options={CONF_EVENTS: False},
+    )
+    entry.add_to_hass(hass)
+
+    assert await hass.config_entries.async_setup(entry.entry_id)
+    await hass.async_block_till_done()
+
+    assert mock_api["get_match_detail"].await_count == 0
