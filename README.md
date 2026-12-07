@@ -1,198 +1,98 @@
-# Svenskalag för Home Assistant
+# Innebandy för Home Assistant
 
-Read-only integration mot Svenskalags officiella API. Hämtar dina kommande aktiviteter (träningar, matcher, m.m.) och visar dem i Home Assistant.
+> **Varning:** Integrationen använder inget officiellt, dokumenterat API. Den kan
+> sluta fungera utan förvarning, och användningen kan stå i strid med
+> innebandy.se:s villkor – använd på eget ansvar.
 
-## Entiteter
+Visar matcher för en innebandyhall eller ett lag från stats.innebandy.se som
+kalender och sensorer i Home Assistant.
 
-| Entitet | Typ | Beskrivning |
+## Installation (HACS)
+1. HACS → Integrationer → ⋮ → Anpassade arkiv → lägg till repot som *Integration*.
+2. Installera **Innebandy** och starta om Home Assistant.
+3. Inställningar → Enheter & tjänster → Lägg till integration → **Innebandy**.
+4. Välj hall eller lag och sök på namnet.
+
+## Ta bort
+Inställningar → Enheter & tjänster → Innebandy → ⋮ → *Ta bort*. Avinstallera
+sedan via HACS och starta om Home Assistant.
+
+## Vad den gör
+**Kalender** per hall eller lag med alla matcher för säsongen.
+
+**Sensorer**
+| Sensor | Värde | Attribut i urval |
 |---|---|---|
-| Nästa aktivitet | Sensor (timestamp) | Starttid för nästa aktivitet. Detaljer som titel, lag, motståndare, plats och samling finns som attribut. |
-| Kommande aktiviteter | Sensor | Antal kommande, ej inställda aktiviteter i hela kalenderfönstret (ca 180 dagar). |
-| Svar krävs | Binär sensor | På när det finns en kallelse utan svar och svarsfristen inte har gått ut. Listar aktiviteterna med länk till svarssidan. |
-| Kallelse saknas | Binär sensor | På när en kommande aktivitet inom 14 dagar saknar en utskickad kallelse. Listar aktiviteterna med titel, typ och planerat utskicksdatum (om känt). Går igenom *alla* kommande aktiviteter, inte bara nästa träning/match. |
-| Poäng (aktuell säsong) | Sensor | Poäng i den aktuella säsongen, från lagets egen statistiksida. Matcher, vinster, oavgjorda, förluster, segrar efter förlängning och målskillnad som attribut. Okänt innan säsongen har någon poäng. |
-| Aktiviteter | Kalender | Alla aktiviteter i Home Assistants kalender, inställda och flyttade markeras i titeln. |
+| Nästa match | starttid | lag, hall, tävling, koordinater, TV- och biljettlänk, domare |
+| Pågående match | ställning | periodresultat, skott, utvisningar, senaste mål |
+| Senaste resultat | slutresultat | periodresultat, utfall, publik |
+| Senaste utfall (lag) | vinst/oavgjort/förlust | – |
+| Trupp (lag) | antal spelare | spelare (namn, nummer, position, kapten, matcher, mål, assist, poäng), ledare (namn, roll) |
+| Tabell *tävling* (lag) | placering | poäng, matcher, målskillnad, hela tabellen |
+| *Spelare* (lag, valfritt) | poäng | mål, assist, matcher, utvisningsminuter |
 
-## Installation
+Matchsensorerna visar lagets logga. Hela tabellen (`table`) och truppen
+(`players`, `leaders`) sparas inte i historiken. Tabellsensorer skapas för lagets tävlingar vid start; en ny
+tävling under säsongen kräver omladdning av integrationen.
 
-### Via HACS (eget repo)
-1. I HACS: Integrationer → menyn uppe till höger → Anpassade arkiv.
-2. Lägg till din repo-URL, kategori *Integration*.
-3. Installera *Svenskalag* och starta om Home Assistant.
+**Händelseentitet** per lag/hall (Matchhändelser) med händelsetyperna
+avspark, mål, assist, utvisning, periodpaus, periodstart, slutsignal och
+matchändring. Kan väljas direkt i automationsredigeraren (Utlösare → Entitet
+→ Händelse); attributen innehåller match, ställning, spelare och lag.
 
-### Manuellt
-Kopiera mappen `custom_components/svenskalag` till `config/custom_components/` och starta om.
+**Event**
+- Alla event innehåller `entry_id`, `name` (lagets/hallens namn) och
+  `object_type`, så en automation kan lyssna på alla lag samtidigt.
+- `innebandy_match_event`: `goal`, `assist`, `penalty`, `match_started`,
+  `period_ended`, `period_started`, `match_ended` – med match, ställning,
+  period, tid och (för mål, assist, utvisning) spelare och lag.
+- `innebandy_match_changed`: `time`, `venue`, `cancelled`, `postponed` –
+  med gammalt och nytt värde.
 
-## Koppla
+Händelser som redan fanns när Home Assistant startade skickas inte.
 
-### Användarnamn och lösenord (rekommenderas för lag)
+**Tjänst**
+- `innebandy.refresh`: uppdatera direkt. Valfritt: `config_entry_id` (en
+  post, annars alla) och `include_standings: true` (även tabell och
+  spelarstatistik). Användbart i en knapp eller automation strax före match.
 
-1. Lägg till integrationen och välj *Användarnamn och lösenord*. Ange sajtens adress (till exempel `www.ingaroif.se`), användarnamn och lösenord.
-2. Integrationen visar nu inloggningen. Lägg till varje lag med **Lägg till lag** i integrationens sida och ange lagets slug, till exempel `ingaroif-innebandy-innebandyp2015`. Slugen finns i lagets adress.
-3. Varje lag visas som en undergrupp under inloggningen, med egna entiteter och statistik.
+**Uppdatering**
+- Utan match i närheten: lag var 3:e timme (varje timme om nästa match är
+  inom ett dygn), hallar var 6:e timme (var 3:e). Integrationen vaknar när
+  förfönstret 30 minuter före avspark börjar.
+- Kring och under match: enligt valt intervall (30 s, 60 s eller 2 min;
+  standard 60 s för lag och 2 min för hallar) via
+  `livematches` för den aktuella tävlingen, med en full hämtning var 15:e
+  minut.
+- Mål, utvisningar och skott: när ställning eller status ändras, och annars
+  var 3:e uppdatering. Kan stängas av (av som standard för hallar).
+- Tabell och spelarstatistik: vid start och direkt efter slutsignal.
 
-Lägg gärna till nya lag senare på samma sätt. Lag som redan är tillagda kan inte läggas till igen.
+**Alternativ** (kugghjulet): säsongs-ID (0 = automatiskt), uppdateringsintervall
+under match, matchhändelser på/av och, för lag, spelar-ID:n att följa.
+Byt hall/lag: ⋮ → *Konfigurera om*.
 
-### Personnyckel (API)
+Exempel på automationer finns i `examples/`.
 
-1. Skapa en personnyckel under *Kopplingar till andra tjänster* i Svenskalag. Nyckeln börjar med `slc_`.
-2. Lägg till integrationen och välj *Personnyckel (API)*. En personnyckel ger en enda post utan lag.
+## API
+Integrationen använder IBIS API v2 (api.innebandy.se). Specen finns här:
+<https://api.innebandy.se/v2/swagger/v2/swagger.json>
 
-## Begränsningar
-
-- Integrationen kan inte svara på kallelser. API:et har ingen skrivfunktion för svar, så svar görs i Svenskalag (länken finns i attributet `reply_url`).
-- Medlemslistor (`/members`) och inställningar för medlemsperioder ingår inte. De kräver andra nycklar och riktar sig till föreningsadministratörer.
-- Om nyckeln återkallas visas en omautentiseringsförfrågan i Home Assistant.
-- Senaste nyheten och Poäng (aktuell säsong) kräver inloggning med användarnamn och lösenord – de finns inte med en personnyckel.
-
-## Exempel: automation
-
-```yaml
-automation:
-  - alias: Påminnelse om svar på kallelse
-    trigger:
-      - platform: state
-        entity_id: binary_sensor.svenskalag_svar_kravs
-        to: "on"
-    action:
-      - action: notify.mobile_app_din_telefon
-        data:
-          title: "Svar krävs i Svenskalag"
-          message: "Du har en kallelse som väntar på svar."
-```
-
-Entity-id:na beror på ditt namn. Kontrollera dem under Inställningar → Entiteter.
-
-### Varning om få spelare anmälda till match
-
-Notis en vald dag innan match om färre spelare (ej ledare) än ett visst antal är anmälda. Bygger på sensorn *Anmälda nästa match* och dess attribut `starts_at`, `title` och `players` (antal anmälda spelare, utan ledare).
-
-```yaml
-automation:
-  - alias: Varning - få spelare anmälda till match
-    description: Notis 5 dagar innan match om färre än angivet antal spelare är anmälda
-    variables:
-      min_spelare: 9
-    trigger:
-      - platform: time
-        at: "09:00:00"
-    condition:
-      - condition: template
-        value_template: >
-          {% set starts = state_attr('sensor.svenskalag_anmalda_nasta_match', 'starts_at') %}
-          {{ starts is not none and (as_datetime(starts).date() - now().date()).days == 5 }}
-      - condition: template
-        value_template: >
-          {% set players = state_attr('sensor.svenskalag_anmalda_nasta_match', 'players') %}
-          {{ players is not none and players | int < min_spelare }}
-    action:
-      - action: notify.mobile_app_din_telefon
-        data:
-          title: "Få anmälda till matchen"
-          message: >
-            Endast {{ state_attr('sensor.svenskalag_anmalda_nasta_match', 'players') }}
-            av minst {{ min_spelare }} spelare anmälda till
-            {{ state_attr('sensor.svenskalag_anmalda_nasta_match', 'title') }} om 5 dagar.
-    mode: single
-```
-
-`min_spelare` och antalet dagar (`5`) står högst upp/i triggerlogiken och är lätta att ändra. Villkoret `players is not none` krävs eftersom attributet blir okänt om sajten inte visar medlemstyp per person den dagen.
-
-### Ny nyhet på laget
-
-Notis när sensorn *Senaste nyheten* byter till en ny artikel. Bygger på att sensorns state (titeln) ändras, och använder attributen `teaser` och `url` i meddelandet.
-
-```yaml
-automation:
-  - alias: Ny nyhet på laget
-    description: Notis när en ny nyhet publiceras
-    trigger:
-      - platform: state
-        entity_id: sensor.svenskalag_senaste_nyheten
-    condition:
-      - condition: template
-        value_template: >
-          {{ trigger.from_state is not none and trigger.to_state is not none and
-             trigger.from_state.state not in ['unknown', 'unavailable'] and
-             trigger.to_state.state not in ['unknown', 'unavailable'] and
-             trigger.from_state.state != trigger.to_state.state }}
-    action:
-      - action: notify.mobile_app_din_telefon
-        data:
-          title: "Ny nyhet: {{ trigger.to_state.state }}"
-          message: "{{ state_attr('sensor.svenskalag_senaste_nyheten', 'teaser') }}"
-          data:
-            url: "{{ state_attr('sensor.svenskalag_senaste_nyheten', 'url') }}"
-    mode: single
-```
-
-Villkoret utesluter `unknown`/`unavailable` så automationen inte triggar vid omstart av Home Assistant eller tillfälliga fel, bara när titeln faktiskt byts till en ny artikel.
-
-### Ingen kallelse utskickad i tid
-
-Notis när sensorn *Kallelse saknas* går på. Den täcker *alla* kommande aktiviteter inom 14 dagar, inte bara den allra närmaste matchen eller träningen – så om två matcher ligger tätt efter varandra missas ingen av dem bara för att den ena redan har fått sin kallelse.
-
-```yaml
-automation:
-  - alias: Ingen kallelse utskickad i tid
-    description: Notis när någon kommande aktivitet saknar kallelse
-    trigger:
-      - platform: state
-        entity_id: binary_sensor.svenskalag_kallelse_saknas
-        to: "on"
-    action:
-      - action: notify.mobile_app_din_telefon
-        data:
-          title: "Kallelse saknas"
-          message: >
-            {% for a in state_attr('binary_sensor.svenskalag_kallelse_saknas', 'activities') %}
-            {{ a.title }} ({{ as_datetime(a.start).strftime('%-d %B kl. %H:%M') }})
-            {% endfor %}
-    mode: single
-```
-
-Fönstret (hur många dagar innan en aktivitet som räknas som "för sent") är satt till 14 dagar i integrationen. Hör av dig om du vill ha det konfigurerbart istället.
+## Tider
+Matchtider från API:et saknar tidszon och tolkas som svensk lokal tid
+(Europe/Stockholm) samt normaliseras till UTC internt.
 
 ## Felsökning
-
-Aktivera debug-loggning i `configuration.yaml`:
-
-```yaml
-logger:
-  default: warning
-  logs:
-    custom_components.svenskalag: debug
-```
-
-Starta om Home Assistant och se loggen under Inställningar → System → Loggar. Lösenord och token loggas aldrig.
-
-För en diagnosfil att skicka vid frågor: Inställningar → Enheter & tjänster → Svenskalag → menyn med tre punkter → Ladda ner diagnostik. Den innehåller inställningar, status och antal aktiviteter, men inga lösenord, token eller aktivitetstitlar.
-
-## Administrativa sidor
-
-Med användarnamn och lösenord läser integrationen också några siffror från kontrollpanelens SMS-sida: gratis-SMS kvar (köpta SMS finns som attribut), nya ansökningar och kallelser att svara på. Sensorerna visar *okänd* om inloggningen saknar administratörsrättigheter.
-
-## Deltagare och ledare
-
-Sensorerna *Anmälda nästa träning* och *Anmälda nästa match* har attributen `players` och `leaders`, som delar upp de anmälda i spelare och ledare (spelare är alla utom ledare, samma definition som Svenskalags eget formulär för kallelser). Uppdelningen bygger på medlemstypen i närvarosidans data och kräver att varje person där har ett medlemstyp-fält. Om sajten inte visar det blir attributen `null`, medan totalantalet (sensorns state) fortsätter att visas som vanligt.
-
-## Kalender
-
-Kalendern visar aktiviteter ett helt säsongsfönster framåt, cirka 180 dagar. Vid webbinloggning läses närvaro och kallelsedetaljer bara för de aktiviteter/serier som ligger inom 4 veckor, eftersom vardera kräver ett eget anrop. Längre fram visas kalenderhändelsen utan antal anmälda, och kallelsedatumet kommer då från aktivitetssidans egna uppgifter istället för utskickslistan (något mindre exakt, men kräver inget extra anrop).
-
-Kallelse och antal anmälda visas i kalenderhändelsens beskrivning när de är kända. Kallelsedatum, mottagare och planerade automatiska kallelser läses från sajtens utskickslista per serie (`inviteRows`) när aktiviteten ligger inom 4 veckor, annars från serien på aktivitetssidan. Visas ingen kallelse har den inte registrerats där.
-
-## Utveckling och tester
-
-Två testsviter, som körs var för sig:
-
-- `tests/` – snabba enhetstester där Home Assistant ersätts av stubbar. Körs med `uv sync --group test && uv run pytest`.
-- `tests_ha/` – integrationstester mot en riktig Home Assistant via [pytest-homeassistant-custom-component](https://github.com/MatthewFlamm/pytest-homeassistant-custom-component): config flow, reauth, options, lag (subentries), uppsättning av posten, entiteter, statistik, felhantering och repairs. Kräver en nyare Python (se `tests.yml`):
-
-  ```bash
-  uv venv --python 3.14 .venv-ha
-  uv pip install --python .venv-ha -r requirements_test_ha.txt
-  .venv-ha/bin/python -m pytest tests_ha
+- **Debugloggning:** Inställningar → Enheter & tjänster → Innebandy → ⋮ →
+  *Aktivera felsökningsloggning*. Loggar varje anrop (metod, sökväg, HTTP-status,
+  svarstid), token-förnyelser, retries och en sammanfattning
+  per uppdatering (antal matcher, live, antal anrop, nästa intervall).
+  Token, hemligheter och request-body loggas aldrig. Alternativt i YAML:
+  ```yaml
+  logger:
+    logs:
+      custom_components.innebandy: debug
   ```
-
-Ingen av sviterna går mot Svenskalag på riktigt; alla anrop mockas och testdata är påhittad.
+- **Diagnostik:** ⋮ → *Ladda ned diagnostik*. Innehåller status för
+  coordinator och autentisering, API-räknare (anrop, retries, fel, senaste status, cacheträffar; gemensamma för alla poster)
+  och antal matcher per status – inga namn, ID:n eller hemligheter.
