@@ -1,77 +1,64 @@
 {
   "entity": {
+    "calendar": {
+      "kalender": {
+        "default": "mdi:hockey-sticks",
+        "state": {
+          "on": "mdi:record-circle"
+        }
+      }
+    },
     "sensor": {
-      "next_activity": {
+      "nasta_match": {
         "default": "mdi:calendar-clock"
       },
-      "upcoming_count": {
-        "default": "mdi:calendar-multiple"
-      },
-      "next_training_attendance": {
-        "default": "mdi:whistle"
-      },
-      "next_match_attendance": {
+      "live_match": {
         "default": "mdi:hockey-sticks"
       },
-      "next_training_invited": {
-        "default": "mdi:email-arrow-right-outline"
+      "last_result": {
+        "default": "mdi:history"
       },
-      "next_training_not_attending": {
-        "default": "mdi:email-alert-outline"
-      },
-      "next_match_invited": {
-        "default": "mdi:email-arrow-right-outline"
-      },
-      "next_match_not_attending": {
-        "default": "mdi:email-alert-outline"
-      },
-      "unanswered_invitations": {
-        "default": "mdi:email-alert"
-      },
-      "sms_free": {
-        "default": "mdi:message-text-outline"
-      },
-      "pending_invites": {
-        "default": "mdi:email-outline"
-      },
-      "membership_period_end": {
-        "default": "mdi:calendar-end"
-      },
-      "card_valid_until": {
-        "default": "mdi:card-account-details-outline"
-      },
-      "team_stats": {
-        "default": "mdi:scoreboard-outline"
-      }
-    },
-    "binary_sensor": {
-      "needs_reply": {
-        "default": "mdi:email-outline",
+      "last_outcome": {
+        "default": "mdi:trophy-outline",
         "state": {
-          "on": "mdi:email-alert",
-          "off": "mdi:email-check-outline"
+          "win": "mdi:trophy",
+          "draw": "mdi:handshake-outline",
+          "loss": "mdi:close-circle-outline"
         }
       },
-      "missing_invite": {
-        "default": "mdi:email-off-outline",
-        "state": {
-          "on": "mdi:email-alert-outline",
-          "off": "mdi:email-check-outline"
+      "standings": {
+        "default": "mdi:format-list-numbered"
+      },
+      "player": {
+        "default": "mdi:account"
+      },
+      "squad": {
+        "default": "mdi:account-group"
+      }
+    },
+    "event": {
+      "match_events": {
+        "default": "mdi:whistle",
+        "state_attributes": {
+          "event_type": {
+            "state": {
+              "goal": "mdi:target",
+              "assist": "mdi:handshake",
+              "penalty": "mdi:account-cancel",
+              "match_started": "mdi:whistle",
+              "period_ended": "mdi:pause-circle",
+              "period_started": "mdi:play-circle",
+              "match_ended": "mdi:flag-checkered",
+              "match_changed": "mdi:calendar-alert"
+            }
+          }
         }
-      }
-    },
-    "calendar": {
-      "activities": {
-        "default": "mdi:calendar-text"
-      }
-    },
-    "button": {
-      "refresh_data": {
-        "default": "mdi:refresh"
       }
     }
   },
   "services": {
-    "send_sms": "mdi:message-text-fast-outline"
+    "refresh": {
+      "service": "mdi:refresh"
+    }
   }
 }

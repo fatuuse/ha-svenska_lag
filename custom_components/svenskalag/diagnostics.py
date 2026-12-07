@@ -1,68 +1,72 @@
-"""Diagnostics for Svenskalag. Download from the integration page in Home Assistant.
-
-Passwords and tokens are redacted. Activity titles and locations are left out,
-so the file can be shared when asking for help.
-"""
+"""Diagnostik. Innehåller inga namn, ID:n, token eller hemligheter."""
 
 from __future__ import annotations
 
+from dataclasses import asdict
 from typing import Any
 
-from homeassistant.components.diagnostics import async_redact_data
-from homeassistant.config_entries import ConfigEntry
 from homeassistant.core import HomeAssistant
-from homeassistant.util import dt as dt_util
+from homeassistant.loader import async_get_integration
 
-from .const import CONF_PASSWORD, CONF_TOKEN, CONF_UPDATE_HOURS, CONF_USERNAME
-
-TO_REDACT = {CONF_TOKEN, CONF_PASSWORD, CONF_USERNAME}
-
-
-def _team_diagnostics(coordinator) -> dict[str, Any]:
-    data = coordinator.data
-    return {
-        "team": coordinator.team_slug,
-        "web_report": getattr(coordinator.api, "last_report", None),
-        "subentry_id": coordinator.subentry_id,
-        "last_update_success": coordinator.last_update_success,
-        "update_interval": str(coordinator.update_interval),
-        "last_exception": str(coordinator.last_exception)
-        if coordinator.last_exception
-        else None,
-        "summary": {
-            "activities": len(data.activities),
-            "upcoming": data.upcoming_count,
-            "needs_reply": len(data.needs_reply),
-        },
-        "activities": [
-            {
-                "type": a["type"],
-                "is_game": a["is_game"],
-                "start": a["start"].isoformat() if a["start"] else None,
-                "cancelled": a["cancelled"],
-                "attending_count": a["attending_count"],
-                "recipients": a["recipients"],
-                "invited_at": a["invited_at"].isoformat() if a["invited_at"] else None,
-            }
-            for a in data.activities
-        ],
-    }
+from .auth import IbisAuth
+from .const import CONF_SEASON_ID, DOMAIN, SEASON_AUTO, MatchStatus
+from .runtime import InnebandyConfigEntry
 
 
 async def async_get_config_entry_diagnostics(
-    hass: HomeAssistant, entry: ConfigEntry
+    hass: HomeAssistant, entry: InnebandyConfigEntry
 ) -> dict[str, Any]:
-    auth = "person_key" if CONF_TOKEN in entry.data else "credentials"
+    integration = await async_get_integration(hass, DOMAIN)
+    coordinator = entry.runtime_data.coordinator
+    client = coordinator.client
+    auth: IbisAuth = client.auth
+    data = coordinator.data
+    interval = coordinator.update_interval
+
+    status_counts = {status.name: 0 for status in MatchStatus}
+    for match in data.matches if data else ():
+        status_counts[match.status.name] += 1
 
     return {
-        "generated_at": dt_util.now().isoformat(),
+        "integration_version": str(integration.version),
         "entry": {
-            "auth": auth,
-            "data": async_redact_data(dict(entry.data), TO_REDACT),
-            "options": {CONF_UPDATE_HOURS: entry.options.get(CONF_UPDATE_HOURS)},
-            "subentries": [
-                sub.data.get("team_slug") for sub in entry.subentries.values()
-            ],
+            "version": entry.version,
+            "object_type": str(coordinator.object_type),
+            "season_option": entry.options.get(CONF_SEASON_ID, SEASON_AUTO),
+            "season_in_use": coordinator.season_id,
         },
-        "teams": [_team_diagnostics(c) for c in entry.runtime_data.values()],
+        "coordinator": {
+            "last_update_success": coordinator.last_update_success,
+            "last_exception": (
+                repr(coordinator.last_exception) if coordinator.last_exception else None
+            ),
+            "update_interval_s": interval.total_seconds() if interval else None,
+            "live_interval_s": coordinator.live_interval,
+            "events_enabled": coordinator.events_enabled,
+        },
+        "auth": {
+            "signing_available": auth.signing_available,
+            "has_session_secret": auth.has_session_secret,
+            "token_expires_at": (
+                auth.token_expires_at.isoformat() if auth.token_expires_at else None
+            ),
+        },
+        # Delad klient: räknarna gäller alla Innebandy-poster tillsammans.
+        "api_stats_shared": asdict(client.stats),
+        "data": {
+            "match_count": len(data.matches) if data else 0,
+            "upcoming_count": data.upcoming_count if data else 0,
+            "has_live_match": bool(data and data.live_match),
+            "has_next_match": bool(data and data.next_match),
+            "matches_without_time": (
+                sum(1 for m in data.matches if m.dt is None) if data else 0
+            ),
+            "status_counts": status_counts,
+            "standings_count": len(data.standings) if data else 0,
+            "has_own_standings_row": bool(data and data.own_rows),
+            "players_configured": len(coordinator.player_ids),
+            "players_found": len(data.players) if data else 0,
+            "squad_count": data.squad_count if data else None,
+            "has_last_match": bool(data and data.last_match),
+        },
     }

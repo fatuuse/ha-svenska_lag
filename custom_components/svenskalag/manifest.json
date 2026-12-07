@@ -1,23 +1,18 @@
 {
-  "domain": "svenskalag",
-  "name": "Svenskalag",
+  "domain": "innebandy",
+  "name": "Innebandy",
   "categories": [
-    "productivity_information.calendars_todos",
-    "local_services"
+    "productivity_information.calendars_todos"
   ],
   "codeowners": [
     "@fatuuse"
   ],
   "config_flow": true,
-  "dependencies": [
-    "recorder"
-  ],
-  "documentation": "https://github.com/fatuuse/ha-svenska_lag",
+  "dependencies": [],
+  "documentation": "https://github.com/fatuuse/ha_innebandy",
   "integration_type": "service",
   "iot_class": "cloud_polling",
-  "issue_tracker": "https://github.com/fatuuse/ha-svenska_lag/issues",
-  "loggers": [
-    "custom_components.svenskalag"
-  ],
-  "version": "0.2.4"
+  "issue_tracker": "https://github.com/fatuuse/ha_innebandy/issues",
+  "requirements": [],
+  "version": "0.2.5"
 }

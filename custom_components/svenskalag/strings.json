@@ -2,206 +2,169 @@
   "config": {
     "step": {
       "user": {
-        "title": "Connect Svenskalag",
-        "description": "Choose how to log in.",
-        "menu_options": {
-          "credentials": "Username and password",
-          "token": "Person key (API)"
+        "title": "Choose type",
+        "data": {
+          "type": "Type"
         }
       },
-      "credentials": {
-        "title": "Log in with username and password",
-        "description": "Enter the club's site address. Add teams afterwards, under the integration's settings.",
+      "search": {
+        "title": "Search",
+        "description": "Enter the name of a venue or team.",
         "data": {
-          "domain": "Site domain",
-          "username": "Username",
-          "password": "Password"
+          "search_text": "Search text"
         }
       },
-      "token": {
-        "title": "Connect with person key",
-        "description": "Create a person key under \"Kopplingar till andra tjänster\" in Svenskalag and paste it below. It starts with slc_.",
+      "pick": {
+        "title": "Choose",
         "data": {
-          "token": "Person key"
-        }
-      },
-      "reauth_confirm": {
-        "title": "Re-authenticate Svenskalag",
-        "description": "Svenskalag no longer accepts the saved login. Enter the current details.",
-        "data": {
-          "token": "New person key",
-          "password": "Password"
-        }
-      },
-      "team": {
-        "title": "Add first team",
-        "description": "Enter the team's slug from its address, for example ingaroif-innebandy-innebandyp2015. The login is checked against this team.",
-        "data": {
-          "team_slug": "Team slug",
-          "team_name": "Display name (optional)"
+          "choice": "Choice"
         },
-        "data_description": {
-          "team_name": "Shown instead of the slug in Home Assistant. Leave empty for a name guessed from the slug, for example \"Innebandy P2015\" from \"ingaroif-innebandy-innebandyp2015\"."
-        }
+        "description": "Several results can have the same name. The number in parentheses is the number of matches this season (venues only), and # is the ID."
       }
     },
     "error": {
-      "invalid_auth": "The login was rejected.",
-      "cannot_connect": "Could not reach Svenskalag. Try again later."
+      "cannot_connect": "Could not connect to the Innebandy API. Check your network and try again.",
+      "search_failed": "The search failed. Try again.",
+      "no_results": "No results. Try another search term.",
+      "empty_search": "Enter a search term.",
+      "invalid_choice": "Invalid choice.",
+      "not_found": "The selected venue or team could not be found."
     },
     "abort": {
-      "already_configured": "This login is already configured.",
-      "reauth_successful": "Re-authentication successful."
-    }
-  },
-  "config_subentries": {
-    "team": {
-      "entry_type": "Team",
-      "initiate_flow": {
-        "user": "Add team"
-      },
-      "step": {
-        "user": {
-          "title": "Add team",
-          "description": "Enter the team's slug from its address, for example ingaroif-innebandy-innebandyp2015.",
-          "data": {
-            "team_slug": "Team slug",
-            "team_name": "Display name (optional)"
-          },
-          "data_description": {
-            "team_name": "Shown instead of the slug in Home Assistant. Leave empty for a name guessed from the slug, for example \"Innebandy P2015\" from \"ingaroif-innebandy-innebandyp2015\"."
-          }
-        }
-      },
-      "error": {
-        "invalid_auth": "The login was rejected for this team.",
-        "cannot_connect": "Could not reach the team's site. Try again later."
-      },
-      "abort": {
-        "already_configured": "This team is already added.",
-        "not_supported": "Teams can only be added to a username and password login."
-      }
+      "already_configured": "This venue or team is already configured.",
+      "reconfigure_successful": "Reconfiguration successful."
     }
   },
   "options": {
     "step": {
       "init": {
-        "title": "Update frequency",
-        "description": "Hours between updates. Updates run every 5 minutes around an activity, from one hour before the start until 30 minutes after the end.",
+        "title": "Options",
+        "description": "Season ID to fetch matches for (0 = automatic). Update interval: how often data is fetched around and during matches; longer means fewer requests but later notifications. Match events require extra requests during matches. Players: player IDs separated by space or comma, from the player's page on stats.innebandy.se.",
         "data": {
-          "update_hours": "Hours between updates (default 12)"
+          "season_id": "Season ID",
+          "players": "Players to follow (team only)",
+          "live_interval": "Update interval during matches",
+          "events": "Send match events (goals, assists, penalties)"
         }
       }
-    }
-  },
-  "entity": {
-    "sensor": {
-      "next_activity": {
-        "name": "Next activity"
-      },
-      "upcoming_count": {
-        "name": "Upcoming activities"
-      },
-      "next_training_attendance": {
-        "name": "Attending next training"
-      },
-      "next_match_attendance": {
-        "name": "Attending next match"
-      },
-      "membership_period_end": {
-        "name": "Membership period ends"
-      },
-      "card_valid_until": {
-        "name": "Membership card valid until"
-      },
-      "latest_news": {
-        "name": "Latest news"
-      },
-      "next_training_invited": {
-        "name": "Invited to next training"
-      },
-      "next_training_not_attending": {
-        "name": "Not yet attending next training"
-      },
-      "next_match_invited": {
-        "name": "Invited to next match"
-      },
-      "next_match_not_attending": {
-        "name": "Not yet attending next match"
-      },
-      "unanswered_invitations": {
-        "name": "Unanswered invitations"
-      },
-      "sms_free": {
-        "name": "Free SMS left"
-      },
-      "pending_invites": {
-        "name": "Invitations to answer"
-      },
-      "team_stats": {
-        "name": "Points (current season)"
-      }
     },
-    "binary_sensor": {
-      "needs_reply": {
-        "name": "Reply needed"
-      },
-      "missing_invite": {
-        "name": "Invitation missing"
-      }
-    },
-    "calendar": {
-      "activities": {
-        "name": "Activities"
-      }
-    },
-    "button": {
-      "refresh_data": {
-        "name": "Refresh data"
-      }
-    }
-  },
-  "services": {
-    "send_sms": {
-      "name": "Send SMS",
-      "description": "Send an SMS to a team's players, leaders or guardians. Only a signed-in Home Assistant administrator can call this.",
-      "fields": {
-        "device_id": {
-          "name": "Team",
-          "description": "The Svenskalag team to send from."
-        },
-        "recipient_type": {
-          "name": "Recipients",
-          "description": "Who to send the message to."
-        },
-        "message": {
-          "name": "Message",
-          "description": "SMS text, at most 320 characters."
-        },
-        "sender_no": {
-          "name": "Sender number",
-          "description": "Your own verified mobile number, as shown in the sender dropdown on the team's SMS page."
-        },
-        "confirm": {
-          "name": "Confirm send",
-          "description": "Must be on. Each SMS may use the team's SMS quota."
-        }
-      }
+    "error": {
+      "invalid_players": "Enter player IDs as numbers separated by space or comma."
     }
   },
   "selector": {
-    "sms_recipient_type": {
+    "object_type": {
       "options": {
-        "players": "Players",
-        "leaders": "Leaders",
-        "guardians": "Guardians"
+        "venue": "Venue",
+        "team": "Team"
+      }
+    },
+    "live_interval": {
+      "options": {
+        "30": "30 seconds",
+        "60": "60 seconds",
+        "120": "2 minutes"
       }
     }
   },
   "issues": {
-    "legacy_entry_format": {
-      "title": "Outdated Svenskalag entry",
-      "description": "The entry \"{title}\" uses the old one-team-per-entry format, which is no longer supported. Remove it and add the login again under Settings > Devices & services, then add the teams again."
+    "object_not_found": {
+      "title": "{name} not found",
+      "description": "The Innebandy API can no longer find \"{name}\". The venue or team may have been renamed or removed. Open the integration, choose ⋮ → Reconfigure and search again."
+    },
+    "signing_missing": {
+      "title": "Signing module missing",
+      "description": "The file signing.py is missing from custom_components/innebandy. The Innebandy API rejects unsigned requests, so no data can be fetched. Add the file and restart Home Assistant."
+    }
+  },
+  "exceptions": {
+    "api_error": {
+      "message": "The Innebandy API returned HTTP {status}."
+    },
+    "connection_error": {
+      "message": "Could not connect to the Innebandy API."
+    },
+    "auth_error": {
+      "message": "Could not get an access token from the Innebandy API."
+    },
+    "invalid_entry_data": {
+      "message": "The configuration entry is invalid. Remove and add the integration again."
+    },
+    "entry_not_found": {
+      "message": "No Innebandy entry with ID {entry_id} was found."
+    },
+    "entry_not_loaded": {
+      "message": "{name} is not loaded."
+    }
+  },
+  "entity": {
+    "calendar": {
+      "kalender": {
+        "name": "Calendar"
+      }
+    },
+    "sensor": {
+      "nasta_match": {
+        "name": "Next match"
+      },
+      "live_match": {
+        "name": "Live match"
+      },
+      "last_result": {
+        "name": "Last result"
+      },
+      "last_outcome": {
+        "name": "Last outcome",
+        "state": {
+          "win": "Win",
+          "draw": "Draw",
+          "loss": "Loss"
+        }
+      },
+      "standings": {
+        "name": "Standings {competition}"
+      },
+      "player": {
+        "name": "{player}"
+      },
+      "squad": {
+        "name": "Squad"
+      }
+    },
+    "event": {
+      "match_events": {
+        "name": "Match events",
+        "state_attributes": {
+          "event_type": {
+            "state": {
+              "goal": "Goal",
+              "assist": "Assist",
+              "penalty": "Penalty",
+              "match_started": "Match started",
+              "period_ended": "Period ended",
+              "period_started": "Period started",
+              "match_ended": "Match ended",
+              "match_changed": "Match changed"
+            }
+          }
+        }
+      }
+    }
+  },
+  "services": {
+    "refresh": {
+      "name": "Refresh",
+      "description": "Fetch fresh data now instead of waiting for the next scheduled update.",
+      "fields": {
+        "config_entry_id": {
+          "name": "Entry",
+          "description": "The venue or team to refresh. Leave empty to refresh all."
+        },
+        "include_standings": {
+          "name": "Include standings",
+          "description": "Also fetch standings and player statistics."
+        }
+      }
     }
   }
 }

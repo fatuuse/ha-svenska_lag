@@ -1,0 +1,80 @@
+rules:
+  # Bronze
+  action-setup: done
+  appropriate-polling: done
+  brands: done
+  common-modules: done
+  config-flow-test-coverage: done
+  config-flow: done
+  dependency-transparency: done
+  docs-actions: done
+  docs-high-level-description: done
+  docs-installation-instructions: done
+  docs-removal-instructions: done
+  entity-event-setup:
+    status: exempt
+    comment: Entiteterna prenumererar inte på egna händelser; data kommer via coordinatorn.
+  entity-unique-id: done
+  has-entity-name: done
+  runtime-data: done
+  test-before-configure: done
+  test-before-setup: done
+  unique-config-entry: done
+
+  # Silver
+  action-exceptions: done
+  config-entry-unloading: done
+  docs-configuration-parameters: done
+  docs-installation-parameters: done
+  entity-unavailable: done
+  integration-owner: done
+  log-when-unavailable: done
+  parallel-updates: done
+  reauthentication-flow:
+    status: exempt
+    comment: API:et kräver ingen inloggning; anonymt token hämtas automatiskt.
+  test-coverage:
+    status: todo
+    comment: Täckningsrapport körs i CI (pytest-ha); nivån över 95 % är inte verifierad.
+
+  # Gold
+  devices: done
+  diagnostics: done
+  discovery-update-info:
+    status: exempt
+    comment: Molntjänst utan lokal enhet att upptäcka.
+  discovery:
+    status: exempt
+    comment: Molntjänst utan lokal enhet att upptäcka.
+  docs-data-update: done
+  docs-examples: done
+  docs-known-limitations:
+    status: todo
+    comment: Avsnittet Begränsningar togs bort ur README; varningen om API:et står överst.
+  docs-supported-devices:
+    status: exempt
+    comment: Molntjänst utan fysiska enheter.
+  docs-supported-functions: done
+  docs-troubleshooting: done
+  docs-use-cases: done
+  dynamic-devices:
+    status: exempt
+    comment: En enhet per config entry; inga enheter tillkommer.
+  entity-category:
+    status: exempt
+    comment: Inga diagnostik- eller konfigurationsentiteter.
+  entity-device-class: done
+  entity-disabled-by-default: done
+  entity-translations: done
+  exception-translations: done
+  icon-translations: done
+  reconfiguration-flow: done
+  repair-issues: done
+  stale-devices:
+    status: exempt
+    comment: En enhet per config entry; tas bort med entryn.
+
+  # Platinum
+  async-dependency: done
+  inject-websession: done
+  strict-typing: done

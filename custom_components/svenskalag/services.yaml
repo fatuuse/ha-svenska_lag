@@ -1,32 +1,12 @@
-send_sms:
+refresh:
   fields:
-    device_id:
-      required: true
+    config_entry_id:
+      required: false
       selector:
-        device:
-          integration: svenskalag
-    recipient_type:
-      required: true
-      selector:
-        select:
-          options:
-            - players
-            - leaders
-            - guardians
-          translation_key: sms_recipient_type
-    message:
-      required: true
-      example: "Glöm inte träningen imorgon kl 18:00!"
-      selector:
-        text:
-          multiline: true
-    sender_no:
-      required: true
-      example: "070-123 45 67"
-      selector:
-        text:
-    confirm:
-      required: true
+        config_entry:
+          integration: innebandy
+    include_standings:
+      required: false
       default: false
       selector:
         boolean:

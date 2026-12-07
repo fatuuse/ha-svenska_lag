@@ -1,115 +1,88 @@
-"""The Svenskalag integration.
-
-Two kinds of config entries are supported:
-- Person key (API): one entry, one person.
-- Username and password: one entry per username, with one subentry per team.
-  Each team gets its own coordinator and devices.
-"""
+"""Innebandy-integration för Home Assistant. Tunn setup, ingen logik här."""
 
 from __future__ import annotations
 
-import aiohttp
-from homeassistant.config_entries import ConfigEntry
-from homeassistant.const import Platform
+import logging
+
 from homeassistant.core import HomeAssistant
 from homeassistant.exceptions import ConfigEntryError
 from homeassistant.helpers import config_validation as cv
-from homeassistant.helpers import issue_registry as ir
-from homeassistant.helpers.aiohttp_client import async_get_clientsession
 from homeassistant.helpers.typing import ConfigType
+from homeassistant.loader import async_get_integration
 
-from .api import SvenskalagApi
 from .const import (
-    CONF_DOMAIN,
-    CONF_PASSWORD,
-    CONF_TEAM_SLUG,
-    CONF_TOKEN,
-    CONF_USERNAME,
+    CONF_EVENTS,
+    CONF_LIVE_INTERVAL,
+    CONF_OBJECT_ID,
+    CONF_OBJECT_NAME,
+    CONF_PLAYERS,
+    CONF_SEASON_ID,
+    CONF_TYPE,
     DOMAIN,
-    ISSUE_LEGACY_ENTRY_FORMAT,
+    PLATFORMS,
+    SEASON_AUTO,
+    ObjectType,
 )
-from .coordinator import SvenskalagCoordinator
-from .services import async_register_services
-from .web_client import SvenskalagWebClient
+from .coordinator import IbisCoordinator
+from .runtime import IbisRuntimeData, InnebandyConfigEntry
+from .services import async_setup_services
+from .shared import async_get_shared_client, async_release_shared_client
 
-# This integration is only set up from config entries, never from YAML.
+_LOGGER = logging.getLogger(__name__)
+
 CONFIG_SCHEMA = cv.config_entry_only_config_schema(DOMAIN)
 
-PLATFORMS: list[Platform] = [
-    Platform.SENSOR,
-    Platform.BINARY_SENSOR,
-    Platform.BUTTON,
-    Platform.CALENDAR,
-]
+
+async def async_setup(hass: HomeAssistant, config: ConfigType) -> bool:
+    """Tjänster registreras en gång, oberoende av config entries."""
+    integration = await async_get_integration(hass, DOMAIN)
+    _LOGGER.debug("Innebandy %s startar", integration.version)
+    async_setup_services(hass)
+    return True
 
 
-async def _async_update_listener(hass: HomeAssistant, entry: ConfigEntry) -> None:
-    """Reload when options change, so the new interval takes effect."""
-    await hass.config_entries.async_reload(entry.entry_id)
-
-
-def _web_coordinator(
-    hass: HomeAssistant,
-    entry: ConfigEntry,
-    subentry_id: str | None,
-    team_slug: str,
-) -> SvenskalagCoordinator:
-    # Each team gets its own session, so cookies from one team do not affect another.
-    session = aiohttp.ClientSession(cookie_jar=aiohttp.CookieJar())
-    entry.async_on_unload(session.close)
-    client = SvenskalagWebClient(
-        session,
-        entry.data[CONF_DOMAIN],
-        team_slug,
-        entry.data[CONF_USERNAME],
-        entry.data[CONF_PASSWORD],
-    )
-    return SvenskalagCoordinator(hass, entry, client, subentry_id, team_slug)
-
-
-async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
-    """Set up Svenskalag from a config entry."""
-    coordinators: dict[str, SvenskalagCoordinator] = {}
-
-    if CONF_TOKEN in entry.data:
-        api = SvenskalagApi(async_get_clientsession(hass), entry.data[CONF_TOKEN])
-        coordinators[""] = SvenskalagCoordinator(hass, entry, api, None, None)
-    elif CONF_TEAM_SLUG in entry.data:
-        ir.async_create_issue(
-            hass,
-            DOMAIN,
-            f"{ISSUE_LEGACY_ENTRY_FORMAT}_{entry.entry_id}",
-            is_fixable=False,
-            severity=ir.IssueSeverity.ERROR,
-            translation_key=ISSUE_LEGACY_ENTRY_FORMAT,
-            translation_placeholders={"title": entry.title},
-        )
+async def async_setup_entry(hass: HomeAssistant, entry: InnebandyConfigEntry) -> bool:
+    try:
+        object_type = ObjectType(entry.data[CONF_TYPE])
+        object_id = int(entry.data[CONF_OBJECT_ID])
+    except (KeyError, ValueError, TypeError) as err:
         raise ConfigEntryError(
-            "Den här posten använder det gamla formatet med ett lag per post, "
-            "vilket inte längre stöds. Ta bort den och lägg till inloggningen "
-            "igen, lägg sedan till lagen."
-        )
-    else:
-        for subentry in entry.subentries.values():
-            coordinators[subentry.subentry_id] = _web_coordinator(
-                hass, entry, subentry.subentry_id, subentry.data[CONF_TEAM_SLUG]
-            )
+            translation_domain=DOMAIN, translation_key="invalid_entry_data"
+        ) from err
 
-    for coordinator in coordinators.values():
-        await coordinator.async_config_entry_first_refresh()
+    client = async_get_shared_client(hass, entry.entry_id)
+    entry.async_on_unload(lambda: async_release_shared_client(hass, entry.entry_id))
+    coordinator = IbisCoordinator(
+        hass,
+        entry,
+        client,
+        object_type=object_type,
+        object_id=object_id,
+        object_name=entry.data.get(CONF_OBJECT_NAME, str(object_id)),
+        season_id=entry.options.get(CONF_SEASON_ID, SEASON_AUTO),
+        players=frozenset(entry.options.get(CONF_PLAYERS, [])),
+        live_interval=entry.options.get(CONF_LIVE_INTERVAL),
+        events_enabled=entry.options.get(CONF_EVENTS),
+    )
+    await coordinator.async_config_entry_first_refresh()
 
-    entry.runtime_data = coordinators
+    entry.runtime_data = IbisRuntimeData(coordinator=coordinator)
     entry.async_on_unload(entry.add_update_listener(_async_update_listener))
     await hass.config_entries.async_forward_entry_setups(entry, PLATFORMS)
     return True
 
 
-async def async_setup(hass: HomeAssistant, config: ConfigType) -> bool:
-    """Register the services shared by every Svenskalag login. See services.py."""
-    async_register_services(hass)
-    return True
+async def _async_update_listener(
+    hass: HomeAssistant, entry: InnebandyConfigEntry
+) -> None:
+    """Ladda om när options (säsong) ändras."""
+    hass.config_entries.async_schedule_reload(entry.entry_id)
 
 
-async def async_unload_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
-    """Unload a config entry."""
+async def async_unload_entry(hass: HomeAssistant, entry: InnebandyConfigEntry) -> bool:
     return await hass.config_entries.async_unload_platforms(entry, PLATFORMS)
+
+
+async def async_migrate_entry(hass: HomeAssistant, entry: InnebandyConfigEntry) -> bool:
+    """Stub: endast version 1 finns. Nyare versioner kan inte nedgraderas."""
+    return entry.version == 1
