@@ -2,206 +2,169 @@
   "config": {
     "step": {
       "user": {
-        "title": "Koppla Svenskalag",
-        "description": "Välj hur du vill logga in.",
-        "menu_options": {
-          "credentials": "Användarnamn och lösenord",
-          "token": "Personnyckel (API)"
+        "title": "Välj typ",
+        "data": {
+          "type": "Typ"
         }
       },
-      "credentials": {
-        "title": "Logga in med användarnamn och lösenord",
-        "description": "Ange klubbens sajtadress. Lägg till lag efteråt, under integrationens inställningar.",
+      "search": {
+        "title": "Sök",
+        "description": "Ange namn på hall eller lag.",
         "data": {
-          "domain": "Sajtens domän",
-          "username": "Användarnamn",
-          "password": "Lösenord"
+          "search_text": "Söktext"
         }
       },
-      "token": {
-        "title": "Koppla med personnyckel",
-        "description": "Skapa en personnyckel under \"Kopplingar till andra tjänster\" i Svenskalag och klistra in den nedan. Den börjar med slc_.",
+      "pick": {
+        "title": "Välj",
         "data": {
-          "token": "Personnyckel"
-        }
-      },
-      "reauth_confirm": {
-        "title": "Autentisera Svenskalag igen",
-        "description": "Svenskalag godkänner inte längre den sparade inloggningen. Ange aktuella uppgifter.",
-        "data": {
-          "token": "Ny personnyckel",
-          "password": "Lösenord"
-        }
-      },
-      "team": {
-        "title": "Lägg till första laget",
-        "description": "Ange lagets slug från adressen, till exempel ingaroif-innebandy-innebandyp2015. Inloggningen kontrolleras mot laget.",
-        "data": {
-          "team_slug": "Lagets slug",
-          "team_name": "Visningsnamn (valfritt)"
+          "choice": "Val"
         },
-        "data_description": {
-          "team_name": "Visas i stället för sluggen i Home Assistant. Lämna tomt för ett namn som gissas från sluggen, till exempel \"Innebandy P2015\" från \"ingaroif-innebandy-innebandyp2015\"."
-        }
+        "description": "Flera träffar kan ha samma namn. Siffran inom parentes är antal matcher denna säsong (endast hallar) och # är ID."
       }
     },
     "error": {
-      "invalid_auth": "Inloggningen godkändes inte.",
-      "cannot_connect": "Kunde inte nå Svenskalag. Försök igen senare."
+      "cannot_connect": "Kunde inte ansluta till Innebandy-API:et. Kontrollera nätverket och försök igen.",
+      "search_failed": "Sökningen misslyckades. Försök igen.",
+      "no_results": "Inga träffar. Prova ett annat sökord.",
+      "empty_search": "Ange ett sökord.",
+      "invalid_choice": "Ogiltigt val.",
+      "not_found": "Vald hall eller lag hittades inte."
     },
     "abort": {
-      "already_configured": "Den här inloggningen är redan konfigurerad.",
-      "reauth_successful": "Autentiseringen lyckades."
-    }
-  },
-  "config_subentries": {
-    "team": {
-      "entry_type": "Lag",
-      "initiate_flow": {
-        "user": "Lägg till lag"
-      },
-      "step": {
-        "user": {
-          "title": "Lägg till lag",
-          "description": "Ange lagets slug från adressen, till exempel ingaroif-innebandy-innebandyp2015.",
-          "data": {
-            "team_slug": "Lagets slug",
-            "team_name": "Visningsnamn (valfritt)"
-          },
-          "data_description": {
-            "team_name": "Visas i stället för sluggen i Home Assistant. Lämna tomt för ett namn som gissas från sluggen, till exempel \"Innebandy P2015\" från \"ingaroif-innebandy-innebandyp2015\"."
-          }
-        }
-      },
-      "error": {
-        "invalid_auth": "Inloggningen godkändes inte för det här laget.",
-        "cannot_connect": "Kunde inte nå lagets sajt. Försök igen senare."
-      },
-      "abort": {
-        "already_configured": "Laget är redan tillagt.",
-        "not_supported": "Lag kan bara läggas till för en inloggning med användarnamn och lösenord."
-      }
+      "already_configured": "Hallen eller laget är redan konfigurerat.",
+      "reconfigure_successful": "Omkonfigurationen lyckades."
     }
   },
   "options": {
     "step": {
       "init": {
-        "title": "Uppdateringsfrekvens",
-        "description": "Timmar mellan uppdateringar. Under en aktivitet hämtas data var femte minut, från en timme före start till 30 minuter efter slut.",
+        "title": "Alternativ",
+        "description": "Säsongs-ID som matcher hämtas för (0 = automatiskt). Uppdateringsintervall: hur ofta data hämtas kring och under match; längre ger färre anrop men senare notiser. Matchhändelser kräver extra anrop under match. Spelare: spelar-ID:n separerade med mellanslag eller komma, från spelarens sida på stats.innebandy.se.",
         "data": {
-          "update_hours": "Timmar mellan uppdateringar (standard 12)"
+          "season_id": "Säsongs-ID",
+          "players": "Spelare att följa (endast lag)",
+          "live_interval": "Uppdateringsintervall under match",
+          "events": "Skicka matchhändelser (mål, assist, utvisningar)"
         }
       }
-    }
-  },
-  "entity": {
-    "sensor": {
-      "next_activity": {
-        "name": "Nästa aktivitet"
-      },
-      "upcoming_count": {
-        "name": "Kommande aktiviteter"
-      },
-      "next_training_attendance": {
-        "name": "Anmälda nästa träning"
-      },
-      "next_match_attendance": {
-        "name": "Anmälda nästa match"
-      },
-      "membership_period_end": {
-        "name": "Medlemsperioden slutar"
-      },
-      "card_valid_until": {
-        "name": "Medlemskortet giltigt till"
-      },
-      "latest_news": {
-        "name": "Senaste nyheten"
-      },
-      "next_training_invited": {
-        "name": "Kallade till nästa träning"
-      },
-      "next_training_not_attending": {
-        "name": "Ej anmälda till nästa träning"
-      },
-      "next_match_invited": {
-        "name": "Kallade till nästa match"
-      },
-      "next_match_not_attending": {
-        "name": "Ej anmälda till nästa match"
-      },
-      "unanswered_invitations": {
-        "name": "Obesvarade kallelser"
-      },
-      "sms_free": {
-        "name": "Gratis-SMS kvar"
-      },
-      "pending_invites": {
-        "name": "Kallelser att svara på"
-      },
-      "team_stats": {
-        "name": "Poäng (aktuell säsong)"
-      }
     },
-    "binary_sensor": {
-      "needs_reply": {
-        "name": "Svar krävs"
-      },
-      "missing_invite": {
-        "name": "Kallelse saknas"
-      }
-    },
-    "calendar": {
-      "activities": {
-        "name": "Aktiviteter"
-      }
-    },
-    "button": {
-      "refresh_data": {
-        "name": "Uppdatera data"
-      }
-    }
-  },
-  "services": {
-    "send_sms": {
-      "name": "Skicka SMS",
-      "description": "Skicka ett SMS till ett lags deltagare, ledare eller målsmän. Bara en inloggad administratör i Home Assistant kan köra detta.",
-      "fields": {
-        "device_id": {
-          "name": "Lag",
-          "description": "Vilket Svenskalag-lag SMS:et ska skickas från."
-        },
-        "recipient_type": {
-          "name": "Mottagare",
-          "description": "Vilka som ska få meddelandet."
-        },
-        "message": {
-          "name": "Meddelande",
-          "description": "SMS-text, högst 320 tecken."
-        },
-        "sender_no": {
-          "name": "Avsändarnummer",
-          "description": "Ditt eget verifierade mobilnummer, samma som visas i avsändarlistan på lagets SMS-sida."
-        },
-        "confirm": {
-          "name": "Bekräfta sändning",
-          "description": "Måste vara på. Varje SMS kan förbruka lagets SMS-kvot."
-        }
-      }
+    "error": {
+      "invalid_players": "Ange spelar-ID:n som siffror separerade med mellanslag eller komma."
     }
   },
   "selector": {
-    "sms_recipient_type": {
+    "object_type": {
       "options": {
-        "players": "Deltagare",
-        "leaders": "Ledare",
-        "guardians": "Målsmän"
+        "venue": "Hall",
+        "team": "Lag"
+      }
+    },
+    "live_interval": {
+      "options": {
+        "30": "30 sekunder",
+        "60": "60 sekunder",
+        "120": "2 minuter"
       }
     }
   },
   "issues": {
-    "legacy_entry_format": {
-      "title": "Föråldrad Svenskalag-post",
-      "description": "Posten \"{title}\" använder det gamla formatet med ett lag per post, vilket inte längre stöds. Ta bort posten och lägg till inloggningen igen under Inställningar > Enheter och tjänster, lägg sedan till lagen på nytt."
+    "object_not_found": {
+      "title": "Hittar inte {name}",
+      "description": "Innebandy-API:et kan inte längre hitta \"{name}\". Hallen eller laget kan ha bytt namn eller tagits bort. Öppna integrationen, välj ⋮ → Konfigurera om och sök på nytt."
+    },
+    "signing_missing": {
+      "title": "Signeringsmodul saknas",
+      "description": "Filen signing.py saknas i custom_components/innebandy. Innebandy-API:et avvisar osignerade anrop, så ingen data kan hämtas. Lägg till filen och starta om Home Assistant."
+    }
+  },
+  "exceptions": {
+    "api_error": {
+      "message": "Innebandy-API:et svarade HTTP {status}."
+    },
+    "connection_error": {
+      "message": "Kunde inte ansluta till Innebandy-API:et."
+    },
+    "auth_error": {
+      "message": "Kunde inte hämta åtkomsttoken från Innebandy-API:et."
+    },
+    "invalid_entry_data": {
+      "message": "Konfigurationen är ogiltig. Ta bort och lägg till integrationen igen."
+    },
+    "entry_not_found": {
+      "message": "Ingen Innebandy-post med ID {entry_id} hittades."
+    },
+    "entry_not_loaded": {
+      "message": "{name} är inte laddad."
+    }
+  },
+  "entity": {
+    "calendar": {
+      "kalender": {
+        "name": "Kalender"
+      }
+    },
+    "sensor": {
+      "nasta_match": {
+        "name": "Nästa match"
+      },
+      "live_match": {
+        "name": "Pågående match"
+      },
+      "last_result": {
+        "name": "Senaste resultat"
+      },
+      "last_outcome": {
+        "name": "Senaste utfall",
+        "state": {
+          "win": "Vinst",
+          "draw": "Oavgjort",
+          "loss": "Förlust"
+        }
+      },
+      "standings": {
+        "name": "Tabell {competition}"
+      },
+      "player": {
+        "name": "{player}"
+      },
+      "squad": {
+        "name": "Trupp"
+      }
+    },
+    "event": {
+      "match_events": {
+        "name": "Matchhändelser",
+        "state_attributes": {
+          "event_type": {
+            "state": {
+              "goal": "Mål",
+              "assist": "Assist",
+              "penalty": "Utvisning",
+              "match_started": "Avspark",
+              "period_ended": "Periodpaus",
+              "period_started": "Periodstart",
+              "match_ended": "Slutsignal",
+              "match_changed": "Matchändring"
+            }
+          }
+        }
+      }
+    }
+  },
+  "services": {
+    "refresh": {
+      "name": "Uppdatera",
+      "description": "Hämta ny data direkt i stället för att vänta på nästa schemalagda uppdatering.",
+      "fields": {
+        "config_entry_id": {
+          "name": "Post",
+          "description": "Hallen eller laget som ska uppdateras. Lämna tomt för att uppdatera alla."
+        },
+        "include_standings": {
+          "name": "Ta med tabell",
+          "description": "Hämta även tabell och spelarstatistik."
+        }
+      }
     }
   }
 }
