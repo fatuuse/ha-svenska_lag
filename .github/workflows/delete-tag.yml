@@ -1,0 +1,29 @@
+name: Delete tag
+
+# Removes the git tag when a release is deleted.
+
+on:
+  release:
+    types: [deleted]
+
+permissions:
+  contents: write
+
+jobs:
+  delete-tag:
+    name: Delete the tag of the removed release
+    runs-on: ubuntu-latest
+    steps:
+      - name: Delete tag
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ github.event.release.tag_name }}
+        run: |
+          # git/ref (singular) matches the exact tag only; git/refs also
+          # answers for tags that merely start with $TAG (v0.2.1 -> v0.2.10).
+          if gh api "repos/${GITHUB_REPOSITORY}/git/ref/tags/${TAG}" >/dev/null 2>&1; then
+            gh api --method DELETE "repos/${GITHUB_REPOSITORY}/git/refs/tags/${TAG}"
+            echo "Deleted tag ${TAG}."
+          else
+            echo "Tag ${TAG} does not exist, nothing to do."
+          fi
