@@ -8,6 +8,8 @@ Two kinds of config entries are supported:
 
 from __future__ import annotations
 
+import logging
+
 import aiohttp
 from homeassistant.config_entries import ConfigEntry
 from homeassistant.const import Platform
@@ -17,6 +19,7 @@ from homeassistant.helpers import config_validation as cv
 from homeassistant.helpers import issue_registry as ir
 from homeassistant.helpers.aiohttp_client import async_get_clientsession
 from homeassistant.helpers.typing import ConfigType
+from homeassistant.loader import async_get_integration
 
 from .api import SvenskalagApi
 from .const import (
@@ -28,9 +31,11 @@ from .const import (
     DOMAIN,
     ISSUE_LEGACY_ENTRY_FORMAT,
 )
-from .coordinator import SvenskalagCoordinator
+from .coordinator import SvenskalagCoordinator, async_remove_page_stores
 from .services import async_register_services
-from .web_client import SvenskalagWebClient
+from .web_client import SharedAccountData, SvenskalagWebClient
+
+_LOGGER = logging.getLogger(__name__)
 
 # This integration is only set up from config entries, never from YAML.
 CONFIG_SCHEMA = cv.config_entry_only_config_schema(DOMAIN)
@@ -53,6 +58,7 @@ def _web_coordinator(
     entry: ConfigEntry,
     subentry_id: str | None,
     team_slug: str,
+    shared: SharedAccountData,
 ) -> SvenskalagCoordinator:
     # Each team gets its own session, so cookies from one team do not affect another.
     session = aiohttp.ClientSession(cookie_jar=aiohttp.CookieJar())
@@ -63,12 +69,16 @@ def _web_coordinator(
         team_slug,
         entry.data[CONF_USERNAME],
         entry.data[CONF_PASSWORD],
+        shared,
     )
     return SvenskalagCoordinator(hass, entry, client, subentry_id, team_slug)
 
 
 async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
     """Set up Svenskalag from a config entry."""
+    # Shows in debug logs which version is actually running (cached lookup).
+    integration = await async_get_integration(hass, DOMAIN)
+    _LOGGER.debug("Setting up Svenskalag %s", integration.version)
     coordinators: dict[str, SvenskalagCoordinator] = {}
 
     if CONF_TOKEN in entry.data:
@@ -90,9 +100,12 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
             "igen, lägg sedan till lagen."
         )
     else:
+        # One per login: pages like Mina sidor > Kallelser are fetched once
+        # and shared by all the login's teams.
+        shared = SharedAccountData()
         for subentry in entry.subentries.values():
             coordinators[subentry.subentry_id] = _web_coordinator(
-                hass, entry, subentry.subentry_id, subentry.data[CONF_TEAM_SLUG]
+                hass, entry, subentry.subentry_id, subentry.data[CONF_TEAM_SLUG], shared
             )
 
     for coordinator in coordinators.values():
@@ -113,3 +126,8 @@ async def async_setup(hass: HomeAssistant, config: ConfigType) -> bool:
 async def async_unload_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
     """Unload a config entry."""
     return await hass.config_entries.async_unload_platforms(entry, PLATFORMS)
+
+
+async def async_remove_entry(hass: HomeAssistant, entry: ConfigEntry) -> None:
+    """Delete files this login left in .storage. See coordinator.py."""
+    await async_remove_page_stores(hass, entry)

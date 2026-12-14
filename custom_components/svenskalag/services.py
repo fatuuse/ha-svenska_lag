@@ -96,6 +96,9 @@ async def _async_handle_send_sms(hass: HomeAssistant, call: ServiceCall) -> None
     except SvenskalagError as err:
         raise HomeAssistantError(str(err)) from err
 
+    # The balance just changed; read it now rather than wait up to a week.
+    await coordinator.async_refresh_sms_balance()
+
     # Never log the message text or any phone number, only who and how many.
     _LOGGER.info(
         "SMS sent to %s for team %s, requested by admin user %s",

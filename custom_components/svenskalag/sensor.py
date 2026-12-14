@@ -344,12 +344,13 @@ class AdminNumberSensor(SvenskalagEntity, SensorEntity):
     @property
     def extra_state_attributes(self) -> dict[str, Any] | None:
         admin = self.coordinator.data.admin
-        if (
-            self.entity_description.field == "sms_free"
-            and admin
-            and admin.get("sms_bought") is not None
-        ):
+        if not admin:
+            return None
+        field = self.entity_description.field
+        if field == "sms_free" and admin.get("sms_bought") is not None:
             return {"sms_bought": admin["sms_bought"]}
+        if field == "pending_invites" and admin.get("pending_invites_per_person"):
+            return {"per_person": admin["pending_invites_per_person"]}
         return None
 
 

@@ -12,22 +12,36 @@ changes.
 
 from __future__ import annotations
 
+import asyncio
 import html
 import json
 import logging
 import re
 import time
+from dataclasses import dataclass, field
 from datetime import date, datetime, timedelta
 from html.parser import HTMLParser
-from typing import Any
+from typing import Any, Final
 from urllib.parse import urljoin, urlparse
 
 import aiohttp
 from homeassistant.util import dt as dt_util
 
-from .admin_page import parse_admin_page
+from .admin_page import parse_admin_page, parse_invitations_by_person
 from .api import SvenskalagAuthError, SvenskalagError
-from .const import DETAIL_LOOKAHEAD_DAYS, SmsRecipientType
+from .const import (
+    DETAIL_LOOKAHEAD_DAYS,
+    DETAIL_MAX_AGE,
+    EDIT_PAGE_FAR_MAX_AGE,
+    EDIT_PAGE_NEAR_DAYS,
+    EDIT_PAGE_NEAR_MAX_AGE,
+    FAR_MONTH_MAX_AGE,
+    MAX_UNREADABLE_PAGES,
+    PRE_START_REFRESH,
+    SHARED_PAGE_MAX_AGE,
+    SMS_BALANCE_MAX_AGE,
+    SmsRecipientType,
+)
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -85,18 +99,24 @@ _SCRIPT_RE = re.compile(
 
 
 class _PageParser(HTMLParser):
-    """Collects team activity links and the <body> attributes."""
+    """Collects team activity links, the <body> attributes and ng-init values."""
 
     def __init__(self) -> None:
         super().__init__(convert_charrefs=True)
         self._stack: list[str] = []
         self.body_attrs: dict[str, str | None] = {}
         self.activity_hrefs: list[str] = []
+        # Every data-ng-init/ng-init value on the page, in document order.
+        self.init_values: list[str] = []
 
     def handle_starttag(self, tag: str, attrs: list[tuple[str, str | None]]) -> None:
         attr = dict(attrs)
         if tag == "body" and not self.body_attrs:
             self.body_attrs = attr
+        for name in ("data-ng-init", "ng-init"):
+            value = attr.get(name)
+            if value:
+                self.init_values.append(value)
         # Same selector as the scraper: .//td/a[@class="invisible-link"]
         href = attr.get("href")
         if (
@@ -193,10 +213,13 @@ def _parse_activity_page(html: str) -> tuple[dict[str, Any], list[dict[str, Any]
     """Return (series settings, schedules) from an activity edit page."""
     parser = _PageParser()
     parser.feed(html)
-    init = parser.body_attrs.get("data-ng-init")
-    if not init:
+    # Historically on <body>; accept vm.init(...) on any element in case the
+    # site moves it.
+    if not parser.init_values:
         raise SvenskalagError("Aktivitetssidan saknar förväntad data (data-ng-init)")
-    match = _INIT_RE.match(init)
+    match = next(
+        (m for value in parser.init_values if (m := _INIT_RE.match(value))), None
+    )
     if not match:
         raise SvenskalagError("Aktivitetssidans data hade ett oväntat format")
     try:
@@ -206,8 +229,9 @@ def _parse_activity_page(html: str) -> tuple[dict[str, Any], list[dict[str, Any]
             f"Aktivitetssidans data är inte giltig JSON: {err}"
         ) from err
     schedules = data.get("schedules")
-    if schedules is None and data.get("scheduleDate"):
-        # Matches have no schedules list. Their one occurrence is the page itself.
+    if not schedules and data.get("scheduleDate"):
+        # Matches, and activities with no linked occurrences ("schedules": []),
+        # have one occurrence: the page itself.
         schedules = [_single_occurrence(data)]
     if not isinstance(schedules, list):
         raise SvenskalagError("Aktivitetssidans data saknar schemalista")
@@ -215,20 +239,50 @@ def _parse_activity_page(html: str) -> tuple[dict[str, Any], list[dict[str, Any]
 
 
 def _has_schedule_within(
-    schedules: list[dict[str, Any]], now: datetime, tz: Any
+    schedules: list[dict[str, Any]],
+    now: datetime,
+    tz: Any,
+    days: int = DETAIL_LOOKAHEAD_DAYS,
 ) -> bool:
-    """Whether at least one occurrence starts within DETAIL_LOOKAHEAD_DAYS.
+    """Whether at least one occurrence starts within `days` (or already started).
 
-    Series with none are far enough out that their invite rows are not worth
-    an extra request: _map_schedule falls back to the schedule's own
-    `firstInvite` field, already on the page we already fetched.
+    Series with none within DETAIL_LOOKAHEAD_DAYS are far enough out that
+    their invite rows are not worth an extra request: _map_schedule falls
+    back to the schedule's own `firstInvite` field, already on the page.
     """
-    cutoff = now + timedelta(days=DETAIL_LOOKAHEAD_DAYS)
+    cutoff = now + timedelta(days=days)
     for schedule in schedules:
         start_iso = _to_aware_iso(schedule.get("scheduleDate"), tz)
         if start_iso is not None and datetime.fromisoformat(start_iso) <= cutoff:
             return True
     return False
+
+
+def _refresh_points(start: datetime, end: datetime | None) -> list[datetime]:
+    """When an activity's attendance and invites are worth reading again."""
+    return [start - PRE_START_REFRESH, start, end or start]
+
+
+def _is_due(fetched_at: datetime | None, now: datetime, points: list[datetime]) -> bool:
+    """Read again if never read, older than DETAIL_MAX_AGE, or a refresh point
+    has passed since it was read."""
+    if fetched_at is None or now - fetched_at >= DETAIL_MAX_AGE:
+        return True
+    return any(fetched_at < point <= now for point in points)
+
+
+def _schedule_points(schedules: list[dict[str, Any]], tz: Any) -> list[datetime]:
+    points: list[datetime] = []
+    for schedule in schedules:
+        start_iso = _to_aware_iso(schedule.get("scheduleDate"), tz)
+        if start_iso is None:
+            continue
+        end_iso = _to_aware_iso(schedule.get("scheduleToDate"), tz)
+        points += _refresh_points(
+            datetime.fromisoformat(start_iso),
+            datetime.fromisoformat(end_iso) if end_iso else None,
+        )
+    return points
 
 
 def _map_schedule(
@@ -598,47 +652,60 @@ def _parse_sms_roster(
     }
 
 
-def _parse_club_teams(html_text: str) -> list[dict[str, Any]] | None:
-    """Return every team in the club from the "Nytt SMS" page's team switcher.
+_NAV_START_RE = re.compile(r'id="navigation"')
+_NAV_END_RE = re.compile(r'id="grouped-navigation"|</nav>')
+# One match per sport/section toggle or per team link in the club menu.
+_NAV_ITEM_RE = re.compile(
+    r'<a[^>]*class="dropdown-toggle"[^>]*>\s*(?P<group>[^<]+?)\s*<span class="caret">'
+    r'|<li class="(?P<cls>[^"]*)">\s*<a\s+href="/(?P<slug>[a-z0-9-]+)"[^>]*>'
+    r"(?P<label>.*?)</a>",
+    re.DOTALL,
+)
+_TAG_RE = re.compile(r"<[^>]+>")
+# Fields on an edit page naming people. Dropped before a page is kept.
+_PERSONAL_SERIES_KEYS: Final = ("addedByUserFullName", "scheduleEditedByUserFullName")
+# Menu icons; their title attribute holds raw markup ("<nobr>Dold sida</nobr>").
+_ICON_RE = re.compile(r"<i\b.*?</i>", re.DOTALL)
 
-    The page embeds a club-wide "optGroups" list (grouped by sport/section)
-    for its own team-switcher dropdown, covering every team in the club, not
-    just the one the page was loaded under. Returns a flat list across every
-    group: [{"slug": str, "name": str, "team_id": int,
-    "members_count": int | None}, ...]. None if the page carries no such
-    data at all (site format changed, or the login lacks admin rights).
+
+def _parse_club_nav_teams(html_text: str) -> list[dict[str, Any]] | None:
+    """Return every team page in the club from the site's top menu.
+
+    Every logged-in page carries the club menu: one dropdown per sport or
+    section, listing all its team pages, including hidden (class "hidden")
+    and internal (lock icon) ones. Names get the section in front when they
+    don't already start with it ("Bordtennis – Turkos"), and a note for
+    hidden or internal pages. Returns [{"slug", "name", "members_count"}],
+    or None if the menu isn't there.
     """
-    start = html_text.find("optGroups:")
-    if start == -1:
+    start = _NAV_START_RE.search(html_text)
+    if start is None:
         return None
-    start += len("optGroups:")
-    while start < len(html_text) and html_text[start] != "[":
-        start += 1
-    end = _find_matching_bracket(html_text, start)
-    if end is None:
-        return None
-    groups_body = html_text[start + 1 : end]
+    end = _NAV_END_RE.search(html_text, start.end())
+    nav = html_text[start.end() : end.start() if end else len(html_text)]
 
     teams: list[dict[str, Any]] = []
-    for group_entry in _split_top_level(groups_body):
-        items_body = _extract_bracket_field(group_entry, "items")
-        if not items_body:
+    seen: set[str] = set()
+    group: str | None = None
+    for match in _NAV_ITEM_RE.finditer(nav):
+        if match.group("group"):
+            group = html.unescape(match.group("group")).strip()
             continue
-        for item in _split_top_level(items_body):
-            slug = _extract_string_field(item, "identifier")
-            name = _extract_string_field(item, "text")
-            team_id = _extract_int_field(item, "value")
-            if slug is None or name is None or team_id is None:
-                continue
-            teams.append(
-                {
-                    "slug": slug,
-                    "name": name,
-                    "team_id": team_id,
-                    "members_count": _extract_int_field(item, "membersCount"),
-                }
-            )
-    return teams
+        slug = match.group("slug")
+        label = match.group("label")
+        name = html.unescape(_TAG_RE.sub("", _ICON_RE.sub("", label))).strip()
+        # The club logo link sits before the first section and has no text.
+        if group is None or not name or slug in seen:
+            continue
+        seen.add(slug)
+        if not name.lower().startswith(group.lower()):
+            name = f"{group} – {name}"
+        if "hidden" in match.group("cls").split():
+            name = f"{name} (dold)"
+        elif "fa-lock" in label:
+            name = f"{name} (intern)"
+        teams.append({"slug": slug, "name": name, "members_count": None})
+    return teams or None
 
 
 def _entry_member_types(entry: str) -> set[int] | None:
@@ -828,6 +895,19 @@ def _parse_team_stats(html_text: str) -> list[dict[str, Any]] | None:
     return result
 
 
+@dataclass
+class SharedAccountData:
+    """Pages that belong to the login, not to a team, shared by its teams.
+
+    "Mina sidor > Kallelser" is the same for every team of a login, so it is
+    fetched once and reused by the other teams for SHARED_PAGE_MAX_AGE.
+    """
+
+    pending_invites: dict[str, int] | None = None
+    fetched_at: datetime | None = None
+    lock: asyncio.Lock = field(default_factory=asyncio.Lock)
+
+
 class SvenskalagWebClient:
     """Logs in with username and password and reads the team pages."""
 
@@ -841,8 +921,28 @@ class SvenskalagWebClient:
         team_slug: str,
         username: str,
         password: str,
+        shared: SharedAccountData | None = None,
     ) -> None:
         self._session = session
+        self._shared = shared or SharedAccountData()
+        # Set by the coordinator for the first update without saved pages:
+        # read only this and next month's activity pages. pages_deferred tells
+        # it whether any were left for a follow-up update.
+        self.defer_far_pages = False
+        self.pages_deferred = False
+        # Set by the coordinator before each update: read the SMS page only
+        # while the SMS balance sensor is enabled.
+        self.fetch_sms_balance = False
+        # Last SMS balance read: (fetched at, numbers). See SMS_BALANCE_MAX_AGE.
+        self._sms_balance: tuple[datetime, dict[str, Any]] | None = None
+        # Activity links of months after next: (year, month) -> (read at, links).
+        self._month_cache: dict[tuple[int, int], tuple[datetime, list[str]]] = {}
+        # Last invite rows per edit page id and attendance per occurrence id,
+        # with when they were read. See DETAIL_MAX_AGE and _is_due.
+        self._invite_cache: dict[str, tuple[datetime, dict[int, dict[str, Any]]]] = {}
+        self._presence_cache: dict[
+            Any, tuple[datetime, int | None, dict[str, Any] | None]
+        ] = {}
         self._domain = domain
         self._team_slug = team_slug
         self._username = username
@@ -851,6 +951,15 @@ class SvenskalagWebClient:
         # The page fetched to verify a fresh login, reused by the first
         # matching month lookup below instead of being fetched twice.
         self._verified_month_cache: tuple[int, int, str, str] | None = None
+        # Parsed edit pages by link: (fetched at, series, schedules). See
+        # EDIT_PAGE_* in const.py for how long an entry is reused.
+        self._page_cache: dict[
+            str, tuple[datetime, dict[str, Any], list[dict[str, Any]]]
+        ] = {}
+        # Per kind (match pages vs. activity pages): set once the team-scoped
+        # edit pages stop carrying the data and the club-level path (no team
+        # slug) has been seen to work. Match pages still work per team.
+        self._use_root_edit_pages: dict[bool, bool] = {True: False, False: False}
         # Step-by-step report from the last update. Shown in diagnostics.
         self.last_report: dict[str, Any] = {}
 
@@ -961,6 +1070,89 @@ class SvenskalagWebClient:
             parser.activity_hrefs[:5],
         )
         return sorted(own)
+
+    def export_page_cache(self) -> dict[str, Any]:
+        """The saved edit pages, JSON-ready, for storing between restarts."""
+        return {
+            url: {
+                "fetched_at": fetched_at.isoformat(),
+                "series": series,
+                "schedules": schedules,
+            }
+            for url, (fetched_at, series, schedules) in self._page_cache.items()
+        }
+
+    def import_page_cache(self, data: dict[str, Any]) -> None:
+        """Restore edit pages saved by export_page_cache. Bad entries are dropped."""
+        for url, item in data.items():
+            try:
+                fetched_at = datetime.fromisoformat(item["fetched_at"])
+                series, schedules = item["series"], item["schedules"]
+            except (KeyError, TypeError, ValueError):
+                continue
+            if isinstance(series, dict) and isinstance(schedules, list):
+                self._page_cache[url] = (fetched_at, series, schedules)
+
+    def _cached_page(
+        self, url: str, now: datetime, tz: Any
+    ) -> tuple[dict[str, Any], list[dict[str, Any]]] | None:
+        """A cached edit page that is still fresh enough, else None.
+
+        Pages with an occurrence within EDIT_PAGE_NEAR_DAYS are reused for
+        EDIT_PAGE_NEAR_MAX_AGE, others for EDIT_PAGE_FAR_MAX_AGE.
+        """
+        entry = self._page_cache.get(url)
+        if entry is None:
+            return None
+        fetched_at, series, schedules = entry
+        near = _has_schedule_within(schedules, now, tz, EDIT_PAGE_NEAR_DAYS)
+        max_age = EDIT_PAGE_NEAR_MAX_AGE if near else EDIT_PAGE_FAR_MAX_AGE
+        if now - fetched_at >= max_age:
+            return None
+        return series, schedules
+
+    def _edit_page_url(self, activity_id: str, is_game: bool, *, root: bool) -> str:
+        path = (
+            f"match/redigera/{activity_id}"
+            if is_game
+            else f"kalender/redigera-aktivitet/{activity_id}"
+        )
+        # Club-level form: the same path straight under the domain, no team slug.
+        return f"https://{self._domain}/{path}" if root else self._url(path)
+
+    async def _async_activity_page(
+        self, activity_id: str, is_game: bool
+    ) -> tuple[dict[str, Any], list[dict[str, Any]]]:
+        """Fetch and parse one edit page.
+
+        Tries the team-scoped URL first. If that page no longer carries the
+        activity data, the club-level URL is tried, and used directly from
+        then on if it works.
+        """
+        if self._use_root_edit_pages[is_game]:
+            _, page = await self._fetch(
+                self._edit_page_url(activity_id, is_game, root=True)
+            )
+            return _parse_activity_page(page)
+        _, page = await self._fetch(
+            self._edit_page_url(activity_id, is_game, root=False)
+        )
+        try:
+            return _parse_activity_page(page)
+        except SvenskalagError as team_err:
+            _, page = await self._fetch(
+                self._edit_page_url(activity_id, is_game, root=True)
+            )
+            try:
+                result = _parse_activity_page(page)
+            except SvenskalagError:
+                raise team_err from None
+            _LOGGER.debug(
+                "Team %s pages lack data; using club-level pages",
+                "match" if is_game else "activity",
+            )
+            self._use_root_edit_pages[is_game] = True
+            return result
 
     async def _async_invite_info(self, schedule_id: str) -> dict[int, dict[str, Any]]:
         """Read invite rows for every occurrence in a series. One request per series."""
@@ -1160,18 +1352,62 @@ class SvenskalagWebClient:
         )
 
     async def _async_fetch_admin(self, report: dict[str, Any]) -> dict[str, Any] | None:
-        """Read the admin numbers. A missing page or missing rights is not an error."""
+        """Read the SMS balance and the invitations left to answer.
+
+        Two pages: "Nytt SMS" (needs admin rights) and "Mina sidor > Kallelser"
+        (any logged-in member). A missing page or missing rights is not an error.
+        """
+        admin: dict[str, Any] = {}
+        if self.fetch_sms_balance:
+            cached = self._sms_balance
+            if cached is not None and dt_util.now() - cached[0] < SMS_BALANCE_MAX_AGE:
+                admin.update(cached[1])
+            else:
+                admin.update(await self.async_get_sms_balance() or {})
+        per_person = await self._async_pending_invites()
+        admin["pending_invites"] = (
+            sum(per_person.values()) if per_person is not None else None
+        )
+        # Counts only, so the report is safe to show in diagnostics.
+        report["admin"] = admin or {"parsed": False}
+        _LOGGER.debug("Admin numbers: %s", report["admin"])
+        if all(value is None for value in admin.values()):
+            return None
+        # Names, so added after the report and log line above.
+        if per_person is not None:
+            admin["pending_invites_per_person"] = per_person
+        return admin
+
+    async def async_get_sms_balance(self) -> dict[str, Any] | None:
+        """Read the SMS balance now, and remember it. None if unavailable."""
         try:
             _, page = await self._fetch(self._url("sms/skicka"))
         except SvenskalagError as err:
-            report["admin"] = {"error": str(err)}
-            _LOGGER.debug("Admin page not available: %s", err)
+            _LOGGER.debug("SMS page not available: %s", err)
             return None
-        admin = parse_admin_page(page)
-        # The report holds only counts, so it is safe to show in diagnostics.
-        report["admin"] = admin if admin is not None else {"parsed": False}
-        _LOGGER.debug("Admin numbers: %s", report["admin"])
-        return admin
+        balance = parse_admin_page(page)
+        if balance is not None:
+            self._sms_balance = (dt_util.now(), balance)
+        return balance
+
+    async def _async_pending_invites(self) -> dict[str, int] | None:
+        """Invitations left to answer per person on the login, shared by its teams."""
+        shared = self._shared
+        async with shared.lock:
+            now = dt_util.now()
+            if (
+                shared.fetched_at is not None
+                and now - shared.fetched_at < SHARED_PAGE_MAX_AGE
+            ):
+                return shared.pending_invites
+            try:
+                _, page = await self._fetch(self._url("minasidor/kallelser"))
+            except SvenskalagError as err:
+                _LOGGER.debug("Invitations page not available: %s", err)
+                return None
+            shared.pending_invites = parse_invitations_by_person(page)
+            shared.fetched_at = now
+            return shared.pending_invites
 
     async def async_get_latest_news(self) -> dict[str, Any] | None:
         """Return the team's latest news article, or None if there is none.
@@ -1188,20 +1424,33 @@ class SvenskalagWebClient:
         return _parse_latest_news(final_url, page)
 
     async def async_get_club_teams(self) -> list[dict[str, Any]] | None:
-        """Return every team in the club, or None if the list can't be read.
+        """Return every team page in the club, or None if the list can't be read.
 
         Used by the config flow to offer a dropdown of teams instead of
-        manual slug entry when adding another team. Reads the same "Nytt
-        SMS" page used for admin numbers and SMS, so it needs the same admin
-        rights; returns None rather than raising when unavailable, since the
-        caller falls back to manual entry.
+        manual slug entry. Read from the club menu on "Mina sidor > Kallelser",
+        which any logged-in member can open; returns None rather than raising
+        when unavailable, since the caller falls back to manual entry.
         """
         try:
-            _, page = await self._fetch(self._url("sms/skicka"))
+            _, page = await self._fetch(self._url("minasidor/kallelser"))
         except SvenskalagError as err:
             _LOGGER.debug("Club team list not available: %s", err)
             return None
-        return _parse_club_teams(page)
+        return _parse_club_nav_teams(page)
+
+    async def async_get_public_club_teams(self) -> list[dict[str, Any]] | None:
+        """Return the club's public team pages, without logging in.
+
+        The club start page (https://<domain>/) carries the same club menu as
+        every other page. Logged out, hidden and internal pages are left out.
+        Used by the config flow before any team slug is known.
+        """
+        try:
+            _, page = await self._fetch(f"https://{self._domain}/")
+        except SvenskalagError as err:
+            _LOGGER.debug("Public club menu not available: %s", err)
+            return None
+        return _parse_club_nav_teams(page)
 
     async def async_get_team_stats(self) -> list[dict[str, Any]] | None:
         """Return the team's season-by-season stats table, or None if there is none.
@@ -1235,44 +1484,99 @@ class SvenskalagWebClient:
         self.last_report = report
 
         urls: set[str] = set()
-        for year, month in _months_between(start, end):
-            urls.update(await self._fetch_month_links(year, month, report))
+        # Links seen only in months after next can wait when pages are deferred.
+        near_links: set[str] = set()
+        near_months = set(_months_between(now.date(), now.date() + timedelta(days=31)))
+        months = _months_between(start, end)
+        for year, month in months:
+            if (year, month) in near_months:
+                links = await self._fetch_month_links(year, month, report)
+                near_links.update(links)
+            else:
+                saved_month = self._month_cache.get((year, month))
+                if saved_month is not None and now - saved_month[0] < FAR_MONTH_MAX_AGE:
+                    links = saved_month[1]
+                    report["months"].append(
+                        {"month": f"{year}-{month:02d}", "cached": True}
+                    )
+                else:
+                    links = await self._fetch_month_links(year, month, report)
+                    self._month_cache[(year, month)] = (now, links)
+            urls.update(links)
+        for stale_month in self._month_cache.keys() - set(months):
+            del self._month_cache[stale_month]
+        far_links = urls - near_links
         report["links_total"] = len(urls)
+        self.pages_deferred = False
 
         # One series page covers every occurrence in its series, so skip links
         # whose id has already been seen as an occurrence.
         seen_ids: set[int] = set()
         activities: list[dict[str, Any]] = []
+        # Per kind (match pages vs. activity pages): how many read and failed.
+        # A layout change breaks every page of a kind, and then nothing is
+        # "covered by series", so every occurrence link would be fetched.
+        parsed_pages = {True: 0, False: 0}
+        failed_pages = {True: 0, False: 0}
         for url in sorted(urls):
             parsed = _activity_from_link(url, self._team_slug)
             if parsed is None:
                 continue
             activity_id, is_game = parsed
+            if (
+                parsed_pages[is_game] == 0
+                and failed_pages[is_game] >= MAX_UNREADABLE_PAGES
+            ):
+                report["activity_pages"].append(
+                    {"id": activity_id, "skipped": "pages_unreadable"}
+                )
+                continue
             if activity_id.isdigit() and int(activity_id) in seen_ids:
                 report["activity_pages"].append(
                     {"id": activity_id, "skipped": "covered_by_series"}
                 )
                 continue
 
-            edit_url = (
-                self._url(f"match/redigera/{activity_id}")
-                if is_game
-                else self._url(f"kalender/redigera-aktivitet/{activity_id}")
-            )
+            cached = self._cached_page(url, now, tz)
+            if cached is None and self.defer_far_pages and url in far_links:
+                self.pages_deferred = True
+                report["activity_pages"].append(
+                    {"id": activity_id, "skipped": "deferred"}
+                )
+                continue
             page_report: dict[str, Any] = {"id": activity_id, "is_game": is_game}
             report["activity_pages"].append(page_report)
             try:
-                _, page = await self._fetch(edit_url)
-                series, schedules = _parse_activity_page(page)
+                if cached is not None:
+                    series, schedules = cached
+                    page_report["cached"] = True
+                else:
+                    series, schedules = await self._async_activity_page(
+                        activity_id, is_game
+                    )
+                    # Not needed, and not to be kept: who created/edited it.
+                    for key in _PERSONAL_SERIES_KEYS:
+                        series.pop(key, None)
+                    self._page_cache[url] = (now, series, schedules)
             except SvenskalagError as err:
+                failed_pages[is_game] += 1
                 page_report.update(ok=False, reason=str(err))
                 _LOGGER.warning("Skipping activity %s: %s", activity_id, err)
                 continue
+            parsed_pages[is_game] += 1
 
             needs_invite_info = _has_schedule_within(schedules, now, tz)
-            invite_info = (
-                await self._async_invite_info(activity_id) if needs_invite_info else {}
-            )
+            invite_info: dict[int, dict[str, Any]] = {}
+            if needs_invite_info:
+                saved = self._invite_cache.get(activity_id)
+                if _is_due(
+                    saved[0] if saved else None, now, _schedule_points(schedules, tz)
+                ):
+                    invite_info = await self._async_invite_info(activity_id)
+                    self._invite_cache[activity_id] = (now, invite_info)
+                else:
+                    invite_info = saved[1] if saved else {}
+                    page_report["invites_cached"] = True
             page_report.update(
                 ok=True,
                 occurrences=len(schedules),
@@ -1303,16 +1607,39 @@ class SvenskalagWebClient:
                 else:
                     report["dropped"]["out_of_range"] += 1
 
-        # Attendance is only read for upcoming activities, to limit requests.
+        # Forget pages whose links are gone from the calendar (past, deleted).
+        for stale in self._page_cache.keys() - urls:
+            del self._page_cache[stale]
+
+        if not any(parsed_pages.values()) and any(failed_pages.values()):
+            # Nothing readable at all: fail the update so entities keep their
+            # last values instead of showing an empty calendar.
+            raise SvenskalagError(
+                "Inga aktivitetssidor gick att läsa; sajten har troligen ändrats"
+            )
+
+        # Attendance is only read for activities within DETAIL_LOOKAHEAD_DAYS
+        # (or ended less than a day ago), at most once a day, plus at each
+        # refresh point (an hour before start, start, end).
+        seen_activity_ids: set[Any] = set()
         for activity in activities:
             starts = datetime.fromisoformat(activity["startsAt"])
+            ends = datetime.fromisoformat(activity["endsAt"] or activity["startsAt"])
             if (
                 activity["isCancelled"]
-                or starts < now
+                or ends < now - DETAIL_MAX_AGE
                 or starts > now + timedelta(days=DETAIL_LOOKAHEAD_DAYS)
             ):
                 continue
-            count, breakdown = await self._async_attendance(activity["id"])
+            seen_activity_ids.add(activity["id"])
+            saved_presence = self._presence_cache.get(activity["id"])
+            if saved_presence is None or _is_due(
+                saved_presence[0], now, _refresh_points(starts, ends)
+            ):
+                count, breakdown = await self._async_attendance(activity["id"])
+                self._presence_cache[activity["id"]] = (now, count, breakdown)
+            else:
+                _, count, breakdown = saved_presence
             activity["attendingCount"] = count
             activity["attendingLeaders"] = (
                 breakdown.get("leaders") if breakdown else None
@@ -1320,6 +1647,15 @@ class SvenskalagWebClient:
             activity["attendingPlayers"] = (
                 breakdown.get("players") if breakdown else None
             )
+
+        for stale in self._presence_cache.keys() - seen_activity_ids:
+            del self._presence_cache[stale]
+        for stale_page in self._invite_cache.keys() - {
+            parsed[0]
+            for link in urls
+            if (parsed := _activity_from_link(link, self._team_slug)) is not None
+        }:
+            del self._invite_cache[stale_page]
 
         admin = await self._async_fetch_admin(report)
         report["in_range"] = len(activities)

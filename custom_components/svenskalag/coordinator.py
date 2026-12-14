@@ -10,19 +10,21 @@ from typing import Any
 from homeassistant.config_entries import ConfigEntry
 from homeassistant.core import HomeAssistant
 from homeassistant.exceptions import ConfigEntryAuthFailed
+from homeassistant.helpers import entity_registry as er
+from homeassistant.helpers.storage import Store
 from homeassistant.helpers.update_coordinator import DataUpdateCoordinator, UpdateFailed
 from homeassistant.util import dt as dt_util
 
 from .api import SvenskalagAuthError, SvenskalagClient, SvenskalagError
 from .const import (
-    ACTIVE_AFTER,
-    ACTIVE_BEFORE,
-    ACTIVE_INTERVAL,
+    BOUNDARY_DELAY,
     CONF_UPDATE_HOURS,
     DAYS_AHEAD,
     DEFAULT_UPDATE_HOURS,
+    DEFERRED_PAGES_DELAY,
     DOMAIN,
     MISSING_INVITE_WINDOW_DAYS,
+    PRE_START_REFRESH,
 )
 from .membership import card_valid_until, current_period, parse_iso
 from .models import Activity
@@ -92,6 +94,46 @@ def _normalize(raw: dict[str, Any]) -> Activity:
     }
 
 
+def next_refresh_delay(
+    activities: list[Activity], now: datetime, normal: timedelta
+) -> timedelta:
+    """Time until the next refresh.
+
+    Normally `normal`, but one refresh is squeezed in just after each of an
+    activity's refresh points (BOUNDARY_DELAY later): PRE_START_REFRESH
+    before its start, its start, and its end. Whichever comes first.
+    """
+    boundaries = [
+        moment + BOUNDARY_DELAY
+        for activity in activities
+        if not activity["cancelled"] and activity["start"] is not None
+        for moment in (
+            activity["start"] - PRE_START_REFRESH,
+            activity["start"],
+            activity["end"] or activity["start"],
+        )
+        if moment + BOUNDARY_DELAY > now
+    ]
+    if not boundaries:
+        return normal
+    return min(normal, min(boundaries) - now)
+
+
+PAGE_STORE_VERSION = 1
+
+
+def _page_store_key(stats_key: str) -> str:
+    return f"{DOMAIN}.pages_{stats_key}"
+
+
+async def async_remove_page_stores(hass: HomeAssistant, entry: ConfigEntry) -> None:
+    """Delete the saved edit pages of every team of a removed login."""
+    for subentry_id in entry.subentries:
+        await Store[dict[str, Any]](
+            hass, PAGE_STORE_VERSION, _page_store_key(subentry_id)
+        ).async_remove()
+
+
 class SvenskalagCoordinator(DataUpdateCoordinator[SvenskalagData]):
     """Fetches activities, derives sensor values, and writes statistics."""
 
@@ -117,24 +159,67 @@ class SvenskalagCoordinator(DataUpdateCoordinator[SvenskalagData]):
         self.team_slug = team_slug
         # Keys statistics and entity ids. Person key logins have no subentry.
         self.stats_key = subentry_id or entry.entry_id
+        # Web client edit pages, saved so a restart doesn't refetch them all.
+        self._page_store: Store[dict[str, Any]] | None = (
+            Store(hass, PAGE_STORE_VERSION, _page_store_key(self.stats_key))
+            if hasattr(api, "import_page_cache")
+            else None
+        )
 
     @staticmethod
     def _configured_hours(entry: ConfigEntry) -> int:
         return int(entry.options.get(CONF_UPDATE_HOURS, DEFAULT_UPDATE_HOURS))
 
     def _next_interval(self, activities: list[Activity]) -> timedelta:
-        """Poll often while an activity is running or about to start."""
-        now = dt_util.now()
-        for activity in activities:
-            if activity["cancelled"] or activity["start"] is None:
-                continue
-            end = activity["end"] or activity["start"]
-            if activity["start"] - ACTIVE_BEFORE <= now <= end + ACTIVE_AFTER:
-                return ACTIVE_INTERVAL
-        return timedelta(hours=self._configured_hours(self.config_entry))
+        """The normal interval, or sooner if an activity starts or ends before then."""
+        return next_refresh_delay(
+            activities,
+            dt_util.now(),
+            timedelta(hours=self._configured_hours(self.config_entry)),
+        )
+
+    def _sms_sensor_enabled(self) -> bool:
+        """Whether this team's "SMS kvar" sensor exists and is enabled."""
+        registry = er.async_get(self.hass)
+        entity_id = registry.async_get_entity_id(
+            "sensor", DOMAIN, f"{self.stats_key}_sms_free"
+        )
+        entry = registry.async_get(entity_id) if entity_id else None
+        return entry is not None and entry.disabled_by is None
+
+    async def async_refresh_sms_balance(self) -> None:
+        """Read the SMS balance now (after sending), without a full update."""
+        if (
+            not hasattr(self.api, "async_get_sms_balance")
+            or not self._sms_sensor_enabled()
+        ):
+            return
+        balance = await self.api.async_get_sms_balance()
+        if balance is None or self.data is None:
+            return
+        self.data.admin = {**(self.data.admin or {}), **balance}
+        # Listeners only: async_set_updated_data would move the next refresh.
+        self.async_update_listeners()
+
+    async def _async_setup(self) -> None:
+        """Before the first update: restore saved edit pages.
+
+        Without any (first start, or the file is gone) the first update reads
+        only the nearest months' pages, so Home Assistant's startup isn't held
+        up; the rest come in a follow-up update.
+        """
+        if self._page_store is None:
+            return
+        saved = await self._page_store.async_load()
+        if saved:
+            self.api.import_page_cache(saved)  # type: ignore[attr-defined]
+        else:
+            self.api.defer_far_pages = True  # type: ignore[attr-defined]
 
     async def _async_update_data(self) -> SvenskalagData:
         today = dt_util.now().date()
+        if hasattr(self.api, "fetch_sms_balance"):
+            self.api.fetch_sms_balance = self._sms_sensor_enabled()
         try:
             raw = await self.api.async_get_my_activities(
                 today - timedelta(days=1),
@@ -154,6 +239,12 @@ class SvenskalagCoordinator(DataUpdateCoordinator[SvenskalagData]):
         data.latest_news = await self._async_fetch_news()
         data.team_stats = await self._async_fetch_team_stats()
         self.update_interval = self._next_interval(data.activities)
+        if self._page_store is not None:
+            api: Any = self.api
+            if api.pages_deferred:
+                self.update_interval = min(self.update_interval, DEFERRED_PAGES_DELAY)
+            api.defer_far_pages = False
+            self._page_store.async_delay_save(api.export_page_cache, 60)
         _LOGGER.debug(
             "Update done: %d activities, %d upcoming, %d need reply, next update in %s",
             len(data.activities),

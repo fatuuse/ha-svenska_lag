@@ -21,6 +21,12 @@ from homeassistant.config_entries import (
 )
 from homeassistant.core import callback
 from homeassistant.helpers.aiohttp_client import async_get_clientsession
+from homeassistant.helpers.selector import (
+    SelectOptionDict,
+    SelectSelector,
+    SelectSelectorConfig,
+    SelectSelectorMode,
+)
 from homeassistant.util import dt as dt_util
 
 from .api import SvenskalagApi, SvenskalagAuthError, SvenskalagError
@@ -119,10 +125,10 @@ async def _async_fetch_club_teams(
 ) -> list[dict[str, Any]] | None:
     """Log in to one team's site and read the club-wide team list.
 
-    Returns None if login works but the list itself can't be read (no admin
-    rights, or the site's format changed) -- the caller falls back to manual
-    slug entry then. Raises SvenskalagAuthError or SvenskalagError if the
-    login itself fails.
+    Returns None if login works but the list itself can't be read (the
+    site's format changed) -- the caller falls back to manual slug entry
+    then. Raises SvenskalagAuthError or SvenskalagError if the login itself
+    fails.
     """
     session = aiohttp.ClientSession(cookie_jar=aiohttp.CookieJar())
     try:
@@ -133,21 +139,45 @@ async def _async_fetch_club_teams(
         await session.close()
 
 
+async def _async_fetch_public_club_teams(domain: str) -> list[dict[str, Any]] | None:
+    """The club's public team pages, read without logging in. None if unreadable."""
+    session = aiohttp.ClientSession(cookie_jar=aiohttp.CookieJar())
+    try:
+        client = SvenskalagWebClient(session, domain, "", "", "")
+        return await client.async_get_public_club_teams()
+    finally:
+        await session.close()
+
+
 def _team_schema(available_teams: list[dict[str, Any]]) -> vol.Schema:
-    """A team-slug schema: a dropdown when the club's team list is known, else free text."""
+    """A team-slug schema: a dropdown when the club's team list is known, else free text.
+
+    The dropdown also takes a typed slug, for pages missing from the list
+    (for example hidden ones, which a logged-out list leaves out).
+    """
     if not available_teams:
         return STEP_TEAM_SCHEMA
-    options = {
-        team["slug"]: (
-            f"{team['name']} ({team['members_count']} medl.)"
-            if team["members_count"] is not None
-            else team["name"]
+    options = [
+        SelectOptionDict(
+            value=team["slug"],
+            label=(
+                f"{team['name']} ({team['members_count']} medl.)"
+                if team["members_count"] is not None
+                else team["name"]
+            ),
         )
         for team in available_teams
-    }
+    ]
     return vol.Schema(
         {
-            vol.Required(CONF_TEAM_SLUG): vol.In(options),
+            vol.Required(CONF_TEAM_SLUG): SelectSelector(
+                SelectSelectorConfig(
+                    options=options,
+                    custom_value=True,
+                    mode=SelectSelectorMode.DROPDOWN,
+                    sort=True,
+                )
+            ),
             vol.Optional(CONF_TEAM_NAME): str,
         }
     )
@@ -234,8 +264,13 @@ class SvenskalagConfigFlow(
                         }
                     ],
                 )
+        if not hasattr(self, "_first_teams"):
+            # Read once per flow; [] falls back to typing the slug.
+            self._first_teams = (
+                await _async_fetch_public_club_teams(creds[CONF_DOMAIN]) or []
+            )
         return self.async_show_form(
-            step_id="team", data_schema=STEP_TEAM_SCHEMA, errors=errors
+            step_id="team", data_schema=_team_schema(self._first_teams), errors=errors
         )
 
     async def async_step_token(
@@ -324,9 +359,8 @@ class SvenskalagTeamSubentryFlow(ConfigSubentryFlow):
     ) -> list[dict[str, Any]]:
         """Club teams not already added, cached for the life of this flow run.
 
-        [] when the list can't be read (no admin rights on the team used to
-        look it up, or the site's format changed) -- the caller then falls
-        back to manual slug entry.
+        [] when the list can't be read (the site's format changed) -- the
+        caller then falls back to manual slug entry.
         """
         if hasattr(self, "_available_teams_cache"):
             return self._available_teams_cache
