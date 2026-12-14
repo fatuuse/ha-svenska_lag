@@ -28,8 +28,9 @@ Kopiera mappen `custom_components/svenskalag` till `config/custom_components/` o
 ### Användarnamn och lösenord (rekommenderas för lag)
 
 1. Lägg till integrationen och välj *Användarnamn och lösenord*. Ange sajtens adress (till exempel `www.ingaroif.se`), användarnamn och lösenord.
-2. Integrationen visar nu inloggningen. Lägg till varje lag med **Lägg till lag** i integrationens sida och ange lagets slug, till exempel `ingaroif-innebandy-innebandyp2015`. Slugen finns i lagets adress.
-3. Varje lag visas som en undergrupp under inloggningen, med egna entiteter och statistik.
+2. Välj det första laget i listan, som hämtas från föreningens offentliga meny. Inloggningen kontrolleras mot det laget.
+3. Fler lag lägger du till med **Lägg till lag** på integrationens sida. Den listan hämtas inloggad och innehåller även dolda och interna sidor (markerade). Saknas laget i listan, eller går listan inte att läsa, skriver du lagets slug själv, till exempel `ingaroif-innebandy-innebandyp2015`. Slugen finns i lagets adress.
+4. Varje lag visas som en undergrupp under inloggningen, med egna entiteter och statistik.
 
 Lägg gärna till nya lag senare på samma sätt. Lag som redan är tillagda kan inte läggas till igen.
 
@@ -37,6 +38,13 @@ Lägg gärna till nya lag senare på samma sätt. Lag som redan är tillagda kan
 
 1. Skapa en personnyckel under *Kopplingar till andra tjänster* i Svenskalag. Nyckeln börjar med `slc_`.
 2. Lägg till integrationen och välj *Personnyckel (API)*. En personnyckel ger en enda post utan lag.
+
+## Uppdateringar
+
+- Data hämtas med det inställda intervallet (standard 12 timmar), plus en extra gång en timme före varje aktivitets start, vid start och vid slut.
+- Vid inloggning med användarnamn och lösenord sparas aktivitetssidorna (tid, plats, inställd) mellan uppdateringarna: de hämtas om högst en gång per dygn för aktiviteter inom 7 dagar och en gång per vecka för övriga. En ändring eller inställd aktivitet längre fram kan alltså synas först efter upp till en vecka. Närvaro och kallelser för aktiviteter inom 4 veckor läses högst en gång per dygn, plus en timme före start, vid start och vid slut.
+- Kalendersidorna för innevarande och nästa månad läses vid varje uppdatering, senare månader högst en gång per vecka.
+- De sparade aktivitetssidorna ligger kvar efter omstart (i Home Assistants `.storage`, utan namn på personer). Första gången, när inget finns sparat, läses bara sidorna för innevarande och nästa månad så att Home Assistants uppstart inte fördröjs; resten hämtas i en extra uppdatering 2 minuter senare.
 
 ## Begränsningar
 
@@ -170,7 +178,10 @@ För en diagnosfil att skicka vid frågor: Inställningar → Enheter & tjänste
 
 ## Administrativa sidor
 
-Med användarnamn och lösenord läser integrationen också några siffror från kontrollpanelens SMS-sida: gratis-SMS kvar (köpta SMS finns som attribut), nya ansökningar och kallelser att svara på. Sensorerna visar *okänd* om inloggningen saknar administratörsrättigheter.
+Med användarnamn och lösenord läser integrationen också:
+
+- **Gratis-SMS kvar** (köpta SMS som attribut) från kontrollpanelens SMS-sida. Visar *okänd* om inloggningen saknar administratörsrättigheter. Sensorn är avstängd som standard. SMS-sidan är stor (över 1 MB) och hämtas bara när sensorn är påslagen: högst en gång per vecka, och direkt efter att `svenskalag.send_sms` har skickat.
+- **Kallelser att svara på** från *Mina sidor › Kallelser*: summan av obesvarade kallelser för alla personer på kontot (du själv och kopplade barn). Attributet `per_person` visar antalet per person, med namnen som de står på sidan (till exempel "Till mig" och barnens förnamn). Kräver ingen administratörsrättighet. Namn läses inte. Sidan gäller hela inloggningen, så den hämtas en gång och delas av inloggningens lag.
 
 ## Deltagare och ledare
 
