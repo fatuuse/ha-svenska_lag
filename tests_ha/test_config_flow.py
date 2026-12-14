@@ -41,6 +41,17 @@ def no_entry_setup() -> Generator[AsyncMock]:
         yield setup
 
 
+@pytest.fixture(autouse=True)
+def public_teams() -> Generator[AsyncMock]:
+    """No club menu by default: the first team is typed in."""
+    with patch(
+        "custom_components.svenskalag.config_flow._async_fetch_public_club_teams",
+        new_callable=AsyncMock,
+        return_value=None,
+    ) as teams:
+        yield teams
+
+
 @pytest.fixture
 def check_login() -> Generator[AsyncMock]:
     with patch(
@@ -161,6 +172,37 @@ async def test_credentials_flow_creates_entry_with_team(
     assert subentry.data == {CONF_TEAM_SLUG: TEST_SLUG}
     # Name guessed from the slug when none is given.
     assert subentry.title == "Innebandy P2016"
+
+
+async def test_first_team_is_picked_from_the_club_menu(
+    hass: HomeAssistant, check_login: AsyncMock, public_teams: AsyncMock
+) -> None:
+    public_teams.return_value = [
+        {"slug": TEST_SLUG, "name": "Innebandy | P2016", "members_count": None},
+        {
+            "slug": "exempelklubb-innebandy-innebandyf2017",
+            "name": "Innebandy | F2017",
+            "members_count": None,
+        },
+    ]
+    flow_id = await _start(hass, "credentials")
+    result = await hass.config_entries.flow.async_configure(
+        flow_id,
+        {
+            CONF_DOMAIN: TEST_DOMAIN,
+            CONF_USERNAME: TEST_USERNAME,
+            CONF_PASSWORD: TEST_PASSWORD,
+        },
+    )
+    assert result["step_id"] == "team"
+    public_teams.assert_awaited_once_with(TEST_DOMAIN)
+
+    result = await hass.config_entries.flow.async_configure(
+        flow_id, {CONF_TEAM_SLUG: TEST_SLUG}
+    )
+    assert result["type"] is FlowResultType.CREATE_ENTRY
+    (subentry,) = result["result"].subentries.values()
+    assert subentry.unique_id == TEST_SLUG
 
 
 @pytest.mark.parametrize(
