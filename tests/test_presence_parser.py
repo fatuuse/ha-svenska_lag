@@ -275,6 +275,44 @@ def test_page_with_neither_schedules_nor_date_still_fails():
     raise AssertionError("expected SvenskalagError")
 
 
+_MINIMAL_INIT = (
+    "vm.init({&quot;scheduleId&quot;:900001,&quot;scheduleDate&quot;:&quot;2027-01-10&quot;,"
+    "&quot;startTime&quot;:&quot;10:00&quot;,&quot;endTime&quot;:&quot;11:00&quot;})"
+)
+
+
+def test_init_data_on_a_div_instead_of_body_is_found():
+    html = (
+        '<html><body class="x"><div data-ng-controller="c" '
+        f'data-ng-init="{_MINIMAL_INIT}"></div></body></html>'
+    )
+    _, schedules = wc._parse_activity_page(html)
+    assert schedules[0]["id"] == 900001
+
+
+def test_plain_ng_init_attribute_is_found():
+    html = f'<html><body><section ng-init="{_MINIMAL_INIT}"></section></body></html>'
+    _, schedules = wc._parse_activity_page(html)
+    assert schedules[0]["id"] == 900001
+
+
+def test_first_vm_init_wins_over_unrelated_ng_init():
+    html = (
+        '<html><body data-ng-init="other.setup()">'
+        f'<div data-ng-init="{_MINIMAL_INIT}"></div></body></html>'
+    )
+    _, schedules = wc._parse_activity_page(html)
+    assert schedules[0]["id"] == 900001
+
+
+def test_page_without_any_init_data_fails():
+    try:
+        wc._parse_activity_page("<html><body><div></div></body></html>")
+    except wc.SvenskalagError:
+        return
+    raise AssertionError("expected SvenskalagError")
+
+
 # --- Attendance breakdown (players vs leaders) --------------------------------
 
 

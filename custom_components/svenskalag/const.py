@@ -24,9 +24,11 @@ SUBENTRY_TYPE_TEAM: Final = "team"
 DEFAULT_UPDATE_HOURS: Final = 12  # twice a day
 
 # Faster polling around activities
-ACTIVE_INTERVAL: Final = timedelta(minutes=5)
-ACTIVE_BEFORE: Final = timedelta(minutes=60)
-ACTIVE_AFTER: Final = timedelta(minutes=30)
+# Extra refreshes at each activity's start and end, this long after it, so
+# "next activity" sensors move on and attendance is read once more.
+BOUNDARY_DELAY: Final = timedelta(minutes=1)
+# One more refresh this long before each activity starts.
+PRE_START_REFRESH: Final = timedelta(hours=1)
 
 API_BASE_URL: Final = "https://api.svenskalag.se"
 
@@ -36,6 +38,32 @@ DAYS_AHEAD: Final = 180
 # Each is an extra request per activity series, so keep this short (4 weeks);
 # the activity itself (time, location, cancelled) is unaffected either way.
 DETAIL_LOOKAHEAD_DAYS: Final = 28
+# Attendance and invite rows are read at most this often per activity, plus
+# once at each of its refresh points: PRE_START_REFRESH before start, start, end.
+DETAIL_MAX_AGE: Final = timedelta(days=1)
+# Web client: give up on a kind of activity page (match/activity) after this
+# many failures in a row with none read, instead of trying every occurrence.
+MAX_UNREADABLE_PAGES: Final = 3
+# Web client: activity edit pages (time, place, cancelled) are cached.
+# Refetched at most once a day for activities within EDIT_PAGE_NEAR_DAYS,
+# otherwise once a week. Attendance and invites are still read every update.
+EDIT_PAGE_NEAR_DAYS: Final = 7
+EDIT_PAGE_NEAR_MAX_AGE: Final = timedelta(days=1)
+EDIT_PAGE_FAR_MAX_AGE: Final = timedelta(days=7)
+# Web client: calendar month pages after next month change rarely and are
+# read at most this often. This month and next are read every update.
+FAR_MONTH_MAX_AGE: Final = timedelta(days=7)
+# Web client: login-wide pages (Mina sidor > Kallelser) are fetched by the
+# first team to refresh and reused by the login's other teams this long.
+SHARED_PAGE_MAX_AGE: Final = timedelta(minutes=10)
+# Web client: the SMS page is large (over 1 MB) and only gives the SMS
+# balance, so it is read only while the "SMS kvar" sensor is enabled, at most
+# this often, and right after the send_sms service has sent something.
+SMS_BALANCE_MAX_AGE: Final = timedelta(days=7)
+# Web client, first update without any saved pages: only activity pages from
+# this month and the next are read, so Home Assistant's startup isn't held up.
+# The rest follow in an extra update this long after.
+DEFERRED_PAGES_DELAY: Final = timedelta(minutes=2)
 # How soon before an activity a missing invitation is flagged.
 MISSING_INVITE_WINDOW_DAYS: Final = 14
 

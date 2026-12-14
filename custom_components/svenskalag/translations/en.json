@@ -35,7 +35,7 @@
       },
       "team": {
         "title": "Add first team",
-        "description": "Enter the team's slug from its address, for example ingaroif-innebandy-innebandyp2015. The login is checked against this team.",
+        "description": "Pick the team from the list, or type its slug from the address, for example ingaroif-innebandy-innebandyp2015. Hidden team pages are not in the list. The login is checked against this team.",
         "data": {
           "team_slug": "Team slug",
           "team_name": "Display name (optional)"
@@ -63,7 +63,7 @@
       "step": {
         "user": {
           "title": "Add team",
-          "description": "Enter the team's slug from its address, for example ingaroif-innebandy-innebandyp2015.",
+          "description": "Pick the team from the list, or type its slug from the address, for example ingaroif-innebandy-innebandyp2015.",
           "data": {
             "team_slug": "Team slug",
             "team_name": "Display name (optional)"

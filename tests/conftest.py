@@ -177,6 +177,28 @@ def _install_shared_stubs() -> None:
 
     entity_mod.EntityDescription = EntityDescription
 
+    storage = types.ModuleType("homeassistant.helpers.storage")
+
+    class Store:
+        def __class_getitem__(cls, item):
+            return cls
+
+        def __init__(self, hass, version, key):
+            self.key = key
+
+    storage.Store = Store
+    helpers.storage = storage
+
+    entity_registry = types.ModuleType("homeassistant.helpers.entity_registry")
+    entity_registry.async_get = lambda hass: None
+    helpers.entity_registry = entity_registry
+
+    selector = types.ModuleType("homeassistant.helpers.selector")
+    selector.SelectOptionDict = dict
+    selector.SelectSelectorConfig = lambda **kwargs: kwargs
+    selector.SelectSelector = lambda config: ("select", config)
+    selector.SelectSelectorMode = types.SimpleNamespace(DROPDOWN="dropdown")
+
     entity_platform = types.ModuleType("homeassistant.helpers.entity_platform")
     entity_platform.AddEntitiesCallback = object
 
@@ -249,6 +271,9 @@ def _install_shared_stubs() -> None:
             "homeassistant.helpers.update_coordinator": update_coordinator,
             "homeassistant.helpers.entity": entity_mod,
             "homeassistant.helpers.entity_platform": entity_platform,
+            "homeassistant.helpers.selector": selector,
+            "homeassistant.helpers.entity_registry": entity_registry,
+            "homeassistant.helpers.storage": storage,
             "homeassistant.util": util,
             "homeassistant.util.dt": dt,
             "homeassistant.components": components,

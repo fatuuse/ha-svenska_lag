@@ -56,6 +56,12 @@ def _install_ha_stubs() -> None:
     aiohttp_client = types.ModuleType("homeassistant.helpers.aiohttp_client")
     aiohttp_client.async_get_clientsession = lambda hass: None
 
+    selector = types.ModuleType("homeassistant.helpers.selector")
+    selector.SelectOptionDict = dict
+    selector.SelectSelectorConfig = lambda **kwargs: kwargs
+    selector.SelectSelector = lambda config: ("select", config)
+    selector.SelectSelectorMode = types.SimpleNamespace(DROPDOWN="dropdown")
+
     util = types.ModuleType("homeassistant.util")
     dt = types.ModuleType("homeassistant.util.dt")
     dt.now = lambda: None
@@ -67,6 +73,7 @@ def _install_ha_stubs() -> None:
             "homeassistant.core": core,
             "homeassistant.helpers": helpers,
             "homeassistant.helpers.aiohttp_client": aiohttp_client,
+            "homeassistant.helpers.selector": selector,
             "homeassistant.util": util,
             "homeassistant.util.dt": dt,
         }
@@ -164,10 +171,14 @@ def test_team_schema_builds_a_dropdown_from_available_teams() -> None:
         },
     ]
     schema = cf._team_schema(teams)
-    options = schema.schema[cf.CONF_TEAM_SLUG]
-    assert options["example-sk-innebandy-p2015"] == "Innebandy | P2015 (22 medl.)"
+    kind, config = schema.schema[cf.CONF_TEAM_SLUG]
+    assert kind == "select"
+    labels = {option["value"]: option["label"] for option in config["options"]}
+    assert labels["example-sk-innebandy-p2015"] == "Innebandy | P2015 (22 medl.)"
     # No member count on the site shouldn't invent one.
-    assert options["example-sk-innebandy-p2016"] == "Innebandy | P2016"
+    assert labels["example-sk-innebandy-p2016"] == "Innebandy | P2016"
+    # Pages missing from the list (hidden ones) can still be typed in.
+    assert config["custom_value"] is True
 
 
 _TESTS = [

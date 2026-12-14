@@ -93,6 +93,20 @@ def _install_ha_stubs():
     issue_registry.IssueSeverity = IssueSeverity
     issue_registry.async_create_issue = lambda *a, **k: None
 
+    entity_registry = types.ModuleType("homeassistant.helpers.entity_registry")
+    entity_registry.async_get = lambda hass: None
+
+    storage = types.ModuleType("homeassistant.helpers.storage")
+
+    class Store:
+        def __class_getitem__(cls, item):
+            return cls
+
+        def __init__(self, hass, version, key):
+            self.key = key
+
+    storage.Store = Store
+
     update_coordinator = types.ModuleType("homeassistant.helpers.update_coordinator")
 
     class UpdateFailed(HomeAssistantError):
@@ -156,6 +170,8 @@ def _install_ha_stubs():
             "homeassistant.helpers.typing": typing_mod,
             "homeassistant.helpers.issue_registry": issue_registry,
             "homeassistant.helpers.update_coordinator": update_coordinator,
+            "homeassistant.helpers.entity_registry": entity_registry,
+            "homeassistant.helpers.storage": storage,
             "homeassistant.util": util,
             "homeassistant.util.dt": dt,
             "homeassistant.components": components,
@@ -385,6 +401,41 @@ def test_admin_confirmed_known_device_wraps_the_send_error():
         raise AssertionError("expected HomeAssistantError")
     finally:
         services._find_coordinator = orig
+
+
+def test_successful_send_reads_the_sms_balance_again():
+    sent: list[str] = []
+    refreshed: list[bool] = []
+
+    class FakeApi:
+        supports_admin = True
+
+        async def async_send_sms(self, recipient_type, message, *, team_id, sender_no):
+            sent.append(message)
+
+    class FakeData:
+        team_id = 900
+
+    class FakeCoordinator:
+        stats_key = "team1"
+        team_slug = "team1"
+        api = FakeApi()
+        data = FakeData()
+
+        async def async_refresh_sms_balance(self):
+            refreshed.append(True)
+
+    hass = FakeHass(FakeAuth({"admin": FakeUser(is_admin=True)}))
+    orig = services._find_coordinator
+    services._find_coordinator = lambda hass, device_id: FakeCoordinator()
+    try:
+        _run(
+            services._async_handle_send_sms(hass, _call(_base_data(), user_id="admin"))
+        )
+    finally:
+        services._find_coordinator = orig
+    assert len(sent) == 1
+    assert refreshed == [True]
 
 
 if __name__ == "__main__":
