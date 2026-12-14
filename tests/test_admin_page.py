@@ -24,10 +24,10 @@ DATA = (
 
 
 def test_all_numbers_are_read():
+    # pendingInvites on this page is ignored; it comes from the Kallelser page.
     assert ap.parse_admin_page(SMS_TEXT + DATA) == {
         "sms_free": 158,
         "sms_bought": 0,
-        "pending_invites": 5,
     }
 
 
@@ -36,10 +36,8 @@ def test_logged_out_page_returns_none():
     assert ap.parse_admin_page(page) is None
 
 
-def test_missing_sms_text_still_gives_the_counters():
-    result = ap.parse_admin_page(DATA)
-    assert result["sms_free"] is None
-    assert result["pending_invites"] == 5
+def test_missing_sms_text_gives_none():
+    assert ap.parse_admin_page(DATA) is None
 
 
 def test_html_entities_in_sms_text_are_handled():
@@ -57,6 +55,55 @@ def test_authenticated_page_without_any_numbers_returns_none():
         ap.parse_admin_page("<script>{userInfo:{isAuthenticated:true}}</script>")
         is None
     )
+
+
+# --- Mina sidor > Kallelser (invented names and ids) ------------------------
+
+INVITES_PAGE = """
+<div class="cp-head"><p>Kallelser</p><span>Till mig</span></div>
+<div class="cp">
+    <div class="cp-submenu">
+            <a href="/lag/minasidor/kallelser?userid=111" class=active>Till mig (1)</a>
+            <a href="/lag/minasidor/kallelser?userid=222" class=>Alva (0)</a>
+            <a href="/lag/minasidor/kallelser?userid=333" class=>Bo (3)</a>
+    </div>
+    <table class="cp-table"><tr><td>Tr&#228;ning (OBS! Ny hall)</td></tr></table>
+</div>
+"""
+
+
+def test_invitations_are_summed_over_everyone_on_the_account():
+    assert ap.parse_invitations_page(INVITES_PAGE) == 4
+
+
+def test_parentheses_outside_the_submenu_are_ignored():
+    page = INVITES_PAGE.replace("Till mig (1)", "Till mig (0)").replace(
+        "Bo (3)", "Bo (0)"
+    )
+    assert ap.parse_invitations_page(page + "<p>Match (5)</a></p>") == 0
+
+
+def test_single_person_account():
+    page = '<div class="cp-submenu"><a href="?userid=1" class=active>Till mig (2)</a></div>'
+    assert ap.parse_invitations_page(page) == 2
+
+
+def test_invitations_per_person_keep_the_names_as_shown():
+    assert ap.parse_invitations_by_person(INVITES_PAGE) == {
+        "Till mig": 1,
+        "Alva": 0,
+        "Bo": 3,
+    }
+
+
+def test_invitation_names_are_unescaped():
+    page = '<div class="cp-submenu"><a href="?userid=4">Bj&#246;rn (2)</a></div>'
+    assert ap.parse_invitations_by_person(page) == {"Björn": 2}
+
+
+def test_page_without_submenu_gives_none():
+    assert ap.parse_invitations_page("<html><body>Logga in</body></html>") is None
+    assert ap.parse_invitations_by_person("<html><body>Logga in</body></html>") is None
 
 
 if __name__ == "__main__":

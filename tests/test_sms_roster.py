@@ -162,46 +162,62 @@ def test_non_news_url_returns_none():
     )
 
 
-# --- _parse_club_teams --------------------------------------------------------
+# --- _parse_club_nav_teams ----------------------------------------------------
 # All data below is invented; it does not come from any real capture.
 
-FAKE_CLUB_TEAMS_PAGE = """
-<html><head><script>
-var groupsData = {optGroups:[
-  {text:"Exempel SK",items:[
-    {value:1001,text:"Föreningen",identifier:"exempelsk",visibility:"Public",membersCount:50,subGroups:[]}
-  ]},
-  {text:"Innebandy",items:[
-    {value:1002,text:"Innebandysektionen",identifier:"exempelsk-innebandy",visibility:"Public",membersCount:10,subGroups:[]},
-    {value:1003,text:"Innebandy | P2015",identifier:"exempelsk-innebandy-innebandyp2015",visibility:"Public",membersCount:22,subGroups:[]}
-  ]}
-]};
-</script></head><body></body></html>
+FAKE_MENU_PAGE = """
+<html><body>
+<div class="system-nav"><a href="/exempelsk-innebandy-innebandyp2016">Hemsida</a></div>
+<nav class="navbar"><div id="navigation"><ul class="nav navbar-nav">
+<li class=""><a href="/exempelsk"><img src="logo.png"></a></li>
+<li class="dropdown "><a href="#" class="dropdown-toggle" data-toggle="dropdown">Innebandy <span class="caret"></span></a>
+<ul class="dropdown-menu">
+  <li class="  "><a href="/exempelsk-innebandy">Innebandysektionen</a></li>
+  <li class="  hidden "><a href="/exempelsk-innebandy-gammal"><i class="fa fa-eye-slash" data-html="true" title="<nobr>Dold sida</nobr>"></i>Innebandy | Gammal</a></li>
+  <li class="active  "><a href="/exempelsk-innebandy-innebandyp2016">Innebandy | P2016</a></li>
+  <li class="  "><a href="/exempelsk-innebandy-ledare"><i class="fa fa-lock text-muted"></i>Ledargrupp</a></li>
+</ul></li>
+<li class="dropdown "><a href="#" class="dropdown-toggle" data-toggle="dropdown">Bordtennis <span class="caret"></span></a>
+<ul class="dropdown-menu"><li class="  "><a  href="/exempelsk-bordtennis-gron">Gr&#246;n</a></li></ul></li>
+</ul></div>
+<div id="grouped-navigation"><a href="/exempelsk-innebandy-innebandyp2016/kontrollpanelen/">Start</a></div>
+</nav></body></html>
 """
 
 
-def test_parses_teams_across_every_group():
-    teams = wc._parse_club_teams(FAKE_CLUB_TEAMS_PAGE)
+def _menu_teams() -> dict[str, str]:
+    teams = wc._parse_club_nav_teams(FAKE_MENU_PAGE)
     assert teams is not None
-    slugs = {t["slug"] for t in teams}
-    assert slugs == {
-        "exempelsk",
+    return {team["slug"]: team["name"] for team in teams}
+
+
+def test_menu_lists_every_team_in_every_section():
+    assert set(_menu_teams()) == {
         "exempelsk-innebandy",
-        "exempelsk-innebandy-innebandyp2015",
+        "exempelsk-innebandy-gammal",
+        "exempelsk-innebandy-innebandyp2016",
+        "exempelsk-innebandy-ledare",
+        "exempelsk-bordtennis-gron",
     }
 
 
-def test_parses_name_id_and_members_count():
-    teams = wc._parse_club_teams(FAKE_CLUB_TEAMS_PAGE)
-    by_slug = {t["slug"]: t for t in teams}
-    team = by_slug["exempelsk-innebandy-innebandyp2015"]
-    assert team["name"] == "Innebandy | P2015"
-    assert team["team_id"] == 1003
-    assert team["members_count"] == 22
+def test_menu_names_get_section_and_notes():
+    names = _menu_teams()
+    assert names["exempelsk-innebandy-innebandyp2016"] == "Innebandy | P2016"
+    assert names["exempelsk-innebandy"] == "Innebandysektionen"
+    assert names["exempelsk-bordtennis-gron"] == "Bordtennis – Grön"
+    assert names["exempelsk-innebandy-gammal"] == "Innebandy | Gammal (dold)"
+    assert names["exempelsk-innebandy-ledare"] == "Innebandy – Ledargrupp (intern)"
 
 
-def test_missing_opt_groups_returns_none():
-    assert wc._parse_club_teams("<html><body>no data</body></html>") is None
+def test_links_outside_the_club_menu_are_ignored():
+    names = _menu_teams()
+    assert "exempelsk" not in names  # club logo
+    assert not any("kontrollpanelen" in slug for slug in names)
+
+
+def test_page_without_menu_returns_none():
+    assert wc._parse_club_nav_teams("<html><body>no menu</body></html>") is None
 
 
 if __name__ == "__main__":
