@@ -11,7 +11,7 @@
       },
       "credentials": {
         "title": "Log in with username and password",
-        "description": "Enter the club's site address (for example www.club.se), or the club's name to search for it. Add teams afterwards, under the integration's settings.",
+        "description": "Enter the club's site address (for example {example_domain}), or the club's name to search for it. Add teams afterwards, under the integration's settings.",
         "data": {
           "domain": "Site address or club name",
           "username": "Username",
