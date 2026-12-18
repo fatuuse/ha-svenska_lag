@@ -27,7 +27,13 @@ from custom_components.svenskalag.const import (
     SERVICE_SEND_SMS,
 )
 
-from .conftest import TEST_DOMAIN, TEST_PASSWORD, TEST_SLUG, TEST_USERNAME
+from .conftest import (
+    TEST_DOMAIN,
+    TEST_PASSWORD,
+    TEST_SLUG,
+    TEST_USERNAME,
+    raw_activities,
+)
 
 
 async def _setup(hass: HomeAssistant, entry: MockConfigEntry) -> None:
@@ -104,6 +110,56 @@ async def test_statistics_are_written(
 
 
 # --- Username and password ----------------------------------------------------
+
+
+@pytest.mark.parametrize(
+    ("profile", "enabled", "disabled"),
+    [
+        (
+            {"sport": "Innebandy", "eventTypes": [1, 2, 5, 6, 7]},
+            ["next_training_attendance", "next_match_attendance"],
+            ["next_meeting", "next_competition"],
+        ),
+        (
+            {"sport": "Friidrott", "eventTypes": [1, 2, 5]},
+            ["next_training_attendance", "next_competition"],
+            ["next_match_attendance", "next_match_invited", "next_meeting"],
+        ),
+        (
+            {"sport": "Scouting", "eventTypes": [1, 2, 5]},
+            ["next_meeting"],
+            ["next_training_attendance", "next_match_attendance", "next_competition"],
+        ),
+        (
+            None,
+            ["next_training_attendance", "next_match_attendance"],
+            ["next_meeting", "next_competition"],
+        ),
+    ],
+)
+async def test_team_kind_decides_enabled_sensors(
+    hass: HomeAssistant,
+    mock_web_client: AsyncMock,
+    web_entry: MockConfigEntry,
+    profile: dict | None,
+    enabled: list[str],
+    disabled: list[str],
+) -> None:
+    mock_web_client.side_effect = lambda *args, **kwargs: {
+        **raw_activities(),
+        "profile": profile,
+    }
+    await _setup(hass, web_entry)
+    (subentry_id,) = web_entry.subentries
+    registry = er.async_get(hass)
+    for key in [*enabled, *disabled]:
+        entity_id = registry.async_get_entity_id(
+            "sensor", DOMAIN, f"{subentry_id}_{key}"
+        )
+        assert entity_id is not None, key
+        entry = registry.async_get(entity_id)
+        assert entry is not None
+        assert (entry.disabled_by is None) is (key in enabled), key
 
 
 async def test_web_entry_gets_one_device_per_team(
