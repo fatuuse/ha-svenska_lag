@@ -11,7 +11,7 @@
       },
       "credentials": {
         "title": "Logga in med användarnamn och lösenord",
-        "description": "Ange klubbens sajtadress (till exempel www.klubben.se), eller föreningens namn för att söka fram den. Lägg till lag efteråt, under integrationens inställningar.",
+        "description": "Ange klubbens sajtadress (till exempel {example_domain}), eller föreningens namn för att söka fram den. Lägg till lag efteråt, under integrationens inställningar.",
         "data": {
           "domain": "Sajtens adress eller föreningens namn",
           "username": "Användarnamn",
