@@ -41,6 +41,11 @@ DETAIL_LOOKAHEAD_DAYS: Final = 28
 # Attendance and invite rows are read at most this often per activity, plus
 # once at each of its refresh points: PRE_START_REFRESH before start, start, end.
 DETAIL_MAX_AGE: Final = timedelta(days=1)
+# Web client: each family member's own answer ("Kommer", "Kan ej", not yet)
+# is read from the activity page for activities this many days ahead, at most
+# once a day per activity.
+MEMBER_REPLIES_DAYS: Final = 7
+MEMBER_REPLIES_MAX_AGE: Final = timedelta(days=1)
 # Web client: give up on a kind of activity page (match/activity) after this
 # many failures in a row with none read, instead of trying every occurrence.
 MAX_UNREADABLE_PAGES: Final = 3
@@ -82,3 +87,18 @@ class SmsRecipientType(StrEnum):
 
 # Repair issue ids
 ISSUE_LEGACY_ENTRY_FORMAT: Final = "legacy_entry_format"
+
+
+class TeamKind(StrEnum):
+    """What kind of team, which decides the sensors enabled by default."""
+
+    TEAM_SPORT = "team_sport"
+    INDIVIDUAL_SPORT = "individual_sport"
+    SCOUTING = "scouting"
+
+
+TYPE_TRAINING: Final = 1
+TYPE_MEETING: Final = 2
+TYPE_COMPETITION: Final = 5
+TYPE_MATCH: Final = 7
+SPORT_SCOUTING: Final = "scouting"

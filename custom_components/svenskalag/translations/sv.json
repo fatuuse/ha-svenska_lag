@@ -11,9 +11,9 @@
       },
       "credentials": {
         "title": "Logga in med användarnamn och lösenord",
-        "description": "Ange klubbens sajtadress. Lägg till lag efteråt, under integrationens inställningar.",
+        "description": "Ange klubbens sajtadress (till exempel {example_domain}), eller föreningens namn för att söka fram den. Lägg till lag efteråt, under integrationens inställningar.",
         "data": {
-          "domain": "Sajtens domän",
+          "domain": "Sajtens adress eller föreningens namn",
           "username": "Användarnamn",
           "password": "Lösenord"
         }
@@ -43,11 +43,19 @@
         "data_description": {
           "team_name": "Visas i stället för sluggen i Home Assistant. Lämna tomt för ett namn som gissas från sluggen, till exempel \"Innebandy P2015\" från \"ingaroif-innebandy-innebandyp2015\"."
         }
+      },
+      "club": {
+        "title": "Välj förening",
+        "description": "Föreningar på Svenskalag som matchar sökningen.",
+        "data": {
+          "club": "Förening"
+        }
       }
     },
     "error": {
       "invalid_auth": "Inloggningen godkändes inte.",
-      "cannot_connect": "Kunde inte nå Svenskalag. Försök igen senare."
+      "cannot_connect": "Kunde inte nå Svenskalag. Försök igen senare.",
+      "no_club_found": "Ingen förening hittades. Prova ett annat namn eller ange sajtens adress."
     },
     "abort": {
       "already_configured": "Den här inloggningen är redan konfigurerad.",
@@ -120,14 +128,8 @@
       "next_training_invited": {
         "name": "Kallade till nästa träning"
       },
-      "next_training_not_attending": {
-        "name": "Ej anmälda till nästa träning"
-      },
       "next_match_invited": {
         "name": "Kallade till nästa match"
-      },
-      "next_match_not_attending": {
-        "name": "Ej anmälda till nästa match"
       },
       "unanswered_invitations": {
         "name": "Obesvarade kallelser"
@@ -140,6 +142,12 @@
       },
       "team_stats": {
         "name": "Poäng (aktuell säsong)"
+      },
+      "next_meeting": {
+        "name": "Nästa möte"
+      },
+      "next_competition": {
+        "name": "Nästa tävling"
       }
     },
     "binary_sensor": {

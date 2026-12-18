@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 from datetime import datetime
-from typing import TypedDict
+from typing import Any, TypedDict
 
 
 class Activity(TypedDict):
@@ -30,6 +30,8 @@ class Activity(TypedDict):
     cancelled: bool
     postponed: bool
     reply_deadline: datetime | None
+    # Last moment to take back a yes (person key API only; None otherwise).
+    withdraw_deadline: datetime | None
     attending: bool | None
     replied_at: datetime | None
     invited_at: datetime | None
@@ -44,3 +46,5 @@ class Activity(TypedDict):
     attending_count: int | None
     attending_leaders: int | None
     attending_players: int | None
+    # Web client: each family member's answer, for activities within a week.
+    member_replies: list[dict[str, Any]] | None

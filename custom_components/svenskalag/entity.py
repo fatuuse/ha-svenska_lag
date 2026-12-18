@@ -30,6 +30,11 @@ class SvenskalagEntity(CoordinatorEntity[SvenskalagCoordinator]):
         super().__init__(coordinator)
         self.entity_description = description
         self._attr_unique_id = f"{coordinator.stats_key}_{description.key}"
+        enabled_by_default = getattr(description, "enabled_by_default", None)
+        if callable(enabled_by_default):
+            self._attr_entity_registry_enabled_default = enabled_by_default(
+                coordinator.data.team_kind
+            )
         team = coordinator.team_slug or coordinator.data.person_name
         self._attr_device_info = DeviceInfo(
             identifiers={(DOMAIN, coordinator.stats_key)},
@@ -59,6 +64,9 @@ def activity_attributes(activity: Activity) -> dict[str, Any]:
         "reply_deadline": activity["reply_deadline"].isoformat()
         if activity["reply_deadline"]
         else None,
+        "withdraw_deadline": activity["withdraw_deadline"].isoformat()
+        if activity["withdraw_deadline"]
+        else None,
         "reply_url": activity["reply_url"],
         "web_url": activity["web_url"],
         "type_id": activity["type_id"],
@@ -68,5 +76,6 @@ def activity_attributes(activity: Activity) -> dict[str, Any]:
         else None,
         "invitation_message": activity["invitation_message"],
         "attending_players": activity["attending_players"],
+        "member_replies": activity["member_replies"],
         "attending_leaders": activity["attending_leaders"],
     }

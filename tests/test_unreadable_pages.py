@@ -147,15 +147,35 @@ class _RootOnly(_FakeClient):
         return None, None
 
 
-def test_falls_back_to_club_level_edit_pages_and_sticks_to_them():
+def test_activity_pages_go_straight_to_the_club_level_url():
     client = _RootOnly(_links("aktivitet", 3, 800000))
     result = _run(client)
     assert len(result["activities"]) == 3
     edit_fetches = [u for u in client.fetched if "redigera" in u]
-    # First page: team URL, then club URL. The rest: club URL only.
+    # No wasted team URL try first, even right after a restart.
+    assert len(edit_fetches) == 3
+    assert all(f"/{TEAM}/" not in u for u in edit_fetches)
+
+
+def test_activity_pages_switch_back_to_the_team_url_if_the_site_reverts():
+    class _TeamOnly(_RootOnly):
+        async def _fetch(self, url, post_data=None):
+            if url.startswith("https://www.exempelklubb.se/kalender/"):
+                self.fetched.append(url)
+                return url, BROKEN_PAGE
+            if f"/{TEAM}/kalender/redigera-aktivitet/" in url:
+                self.fetched.append(url)
+                ident = url.rsplit("/", 1)[-1]
+                return url, _ROOT_PAGE.replace("{id}", ident)
+            return await super()._fetch(url, post_data)
+
+    client = _TeamOnly(_links("aktivitet", 3, 800000))
+    result = _run(client)
+    assert len(result["activities"]) == 3
+    edit_fetches = [u for u in client.fetched if "redigera" in u]
+    # First page: club URL (fails), then team URL. The rest: team URL only.
     assert len(edit_fetches) == 4
-    assert f"/{TEAM}/" in edit_fetches[0]
-    assert all(f"/{TEAM}/" not in u for u in edit_fetches[1:])
+    assert all(f"/{TEAM}/" in u for u in edit_fetches[1:])
 
 
 def test_match_pages_keep_the_team_url_when_activity_pages_fall_back():
@@ -274,6 +294,41 @@ def test_far_months_are_read_weekly_near_months_every_update():
     wc.dt_util.now = lambda: week_later
     asyncio.run(client.async_get_my_activities(date(2026, 12, 17), date(2027, 6, 8)))
     assert len(client.months) == 7
+
+
+def test_expired_session_fetches_this_month_twice_not_three_times():
+    logged_out = "<html><body>Logga in</body></html>"
+    logged_in = '<html><body><a href="/lag/logga-ut">Logga ut</a></body></html>'
+
+    class _Expired(_FakeClient):
+        def __init__(self):
+            super().__init__([])
+            self._session_ok = False
+            self.posts = 0
+
+        async def _fetch_month_links(self, year, month, report):
+            return await wc.SvenskalagWebClient._fetch_month_links(
+                self, year, month, report
+            )
+
+        async def _fetch(self, url, post_data=None):
+            self.fetched.append(url)
+            if post_data is not None:
+                self.posts += 1
+                self._session_ok = True
+                return url, "{}"
+            return url, logged_in if self._session_ok else logged_out
+
+    client = _Expired()
+    client._logged_in = True  # thinks it is, but the site says no
+    report = {"months": []}
+    wc.dt_util.now = lambda: NOW
+    asyncio.run(client._fetch_month_links(2026, 12, report))
+    december = [u for u in client.fetched if u.endswith("/kalender/2026/december")]
+    # One logged-out try, one for the login check (reused), none more.
+    assert len(december) == 2
+    assert client.posts == 1
+    assert report["months"][0]["relogin"] is True
 
 
 def test_page_with_empty_schedules_list_is_one_occurrence():

@@ -56,6 +56,9 @@ class NeedsReplyBinarySensor(SvenskalagEntity, BinarySensorEntity):
                     "reply_deadline": a["reply_deadline"].isoformat()
                     if a["reply_deadline"]
                     else None,
+                    "withdraw_deadline": a["withdraw_deadline"].isoformat()
+                    if a["withdraw_deadline"]
+                    else None,
                     "reply_url": a["reply_url"],
                 }
                 for a in self.coordinator.data.needs_reply

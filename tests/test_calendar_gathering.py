@@ -140,6 +140,7 @@ def _activity(**overrides) -> dict:
         "cancelled": False,
         "postponed": False,
         "reply_deadline": None,
+        "withdraw_deadline": None,
         "attending": None,
         "replied_at": None,
         "invited_at": None,
@@ -154,6 +155,7 @@ def _activity(**overrides) -> dict:
         "attending_count": None,
         "attending_leaders": None,
         "attending_players": None,
+        "member_replies": None,
     }
     base.update(overrides)
     return base

@@ -11,9 +11,9 @@
       },
       "credentials": {
         "title": "Log in with username and password",
-        "description": "Enter the club's site address. Add teams afterwards, under the integration's settings.",
+        "description": "Enter the club's site address (for example {example_domain}), or the club's name to search for it. Add teams afterwards, under the integration's settings.",
         "data": {
-          "domain": "Site domain",
+          "domain": "Site address or club name",
           "username": "Username",
           "password": "Password"
         }
@@ -43,11 +43,19 @@
         "data_description": {
           "team_name": "Shown instead of the slug in Home Assistant. Leave empty for a name guessed from the slug, for example \"Innebandy P2015\" from \"ingaroif-innebandy-innebandyp2015\"."
         }
+      },
+      "club": {
+        "title": "Choose club",
+        "description": "Clubs on Svenskalag matching your search.",
+        "data": {
+          "club": "Club"
+        }
       }
     },
     "error": {
       "invalid_auth": "The login was rejected.",
-      "cannot_connect": "Could not reach Svenskalag. Try again later."
+      "cannot_connect": "Could not reach Svenskalag. Try again later.",
+      "no_club_found": "No club matched. Try another name, or enter the site address."
     },
     "abort": {
       "already_configured": "This login is already configured.",
@@ -120,14 +128,8 @@
       "next_training_invited": {
         "name": "Invited to next training"
       },
-      "next_training_not_attending": {
-        "name": "Not yet attending next training"
-      },
       "next_match_invited": {
         "name": "Invited to next match"
-      },
-      "next_match_not_attending": {
-        "name": "Not yet attending next match"
       },
       "unanswered_invitations": {
         "name": "Unanswered invitations"
@@ -140,6 +142,12 @@
       },
       "team_stats": {
         "name": "Points (current season)"
+      },
+      "next_meeting": {
+        "name": "Next meeting"
+      },
+      "next_competition": {
+        "name": "Next competition"
       }
     },
     "binary_sensor": {

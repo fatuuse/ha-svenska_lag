@@ -236,6 +236,79 @@ async def test_credentials_flow_team_step_errors(
     assert result["errors"] == {"base": expected}
 
 
+async def test_club_name_is_searched_and_picked(
+    hass: HomeAssistant, check_login: AsyncMock, public_teams: AsyncMock
+) -> None:
+    clubs = [
+        {
+            "slug": "exempelscout",
+            "name": "Exempel Scoutkår",
+            "sport": "Scouting",
+            "commune": "Exempelby",
+        },
+        {"slug": "exempelgk", "name": "Exempel GK", "sport": "Golf", "commune": None},
+    ]
+    with patch(
+        "custom_components.svenskalag.config_flow._async_search_clubs",
+        new_callable=AsyncMock,
+        return_value=clubs,
+    ) as search:
+        flow_id = await _start(hass, "credentials")
+        result = await hass.config_entries.flow.async_configure(
+            flow_id,
+            {
+                CONF_DOMAIN: " exempel ",
+                CONF_USERNAME: TEST_USERNAME,
+                CONF_PASSWORD: TEST_PASSWORD,
+            },
+        )
+    search.assert_awaited_once_with("exempel")
+    assert result["type"] is FlowResultType.FORM
+    assert result["step_id"] == "club"
+
+    result = await hass.config_entries.flow.async_configure(
+        flow_id, {"club": "exempelscout"}
+    )
+    assert result["step_id"] == "team"
+    public_teams.assert_awaited_once_with("www.svenskalag.se/exempelscout")
+
+    result = await hass.config_entries.flow.async_configure(
+        flow_id, {CONF_TEAM_SLUG: "exempelscout-gruppa"}
+    )
+    assert result["type"] is FlowResultType.CREATE_ENTRY
+    assert result["data"][CONF_DOMAIN] == "www.svenskalag.se/exempelscout"
+
+
+@pytest.mark.parametrize(
+    ("outcome", "errors"),
+    [
+        ([], {CONF_DOMAIN: "no_club_found"}),
+        (SvenskalagError("nere"), {"base": "cannot_connect"}),
+    ],
+)
+async def test_club_search_errors_stay_on_the_login_form(
+    hass: HomeAssistant, outcome: object, errors: dict[str, str]
+) -> None:
+    mock = AsyncMock()
+    if isinstance(outcome, Exception):
+        mock.side_effect = outcome
+    else:
+        mock.return_value = outcome
+    with patch("custom_components.svenskalag.config_flow._async_search_clubs", mock):
+        flow_id = await _start(hass, "credentials")
+        result = await hass.config_entries.flow.async_configure(
+            flow_id,
+            {
+                CONF_DOMAIN: "finnsinte",
+                CONF_USERNAME: TEST_USERNAME,
+                CONF_PASSWORD: TEST_PASSWORD,
+            },
+        )
+    assert result["type"] is FlowResultType.FORM
+    assert result["step_id"] == "credentials"
+    assert result["errors"] == errors
+
+
 async def test_credentials_flow_aborts_when_already_configured(
     hass: HomeAssistant, web_entry: MockConfigEntry
 ) -> None:
