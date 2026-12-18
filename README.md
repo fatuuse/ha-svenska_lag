@@ -11,7 +11,23 @@ Read-only integration mot Svenskalags officiella API. Hämtar dina kommande akti
 | Svar krävs | Binär sensor | På när det finns en kallelse utan svar och svarsfristen inte har gått ut. Listar aktiviteterna med länk till svarssidan. |
 | Kallelse saknas | Binär sensor | På när en kommande aktivitet inom 14 dagar saknar en utskickad kallelse. Listar aktiviteterna med titel, typ och planerat utskicksdatum (om känt). Går igenom *alla* kommande aktiviteter, inte bara nästa träning/match. |
 | Poäng (aktuell säsong) | Sensor | Poäng i den aktuella säsongen, från lagets egen statistiksida. Matcher, vinster, oavgjorda, förluster, segrar efter förlängning och målskillnad som attribut. Okänt innan säsongen har någon poäng. |
+| Nästa möte | Sensor (timestamp) | Starttid för nästa möte (typ Möten), med detaljer som attribut. |
+| Nästa tävling | Sensor (timestamp) | Starttid för nästa tävling (typ Tävlingar, ej matcher), med detaljer som attribut. |
 | Aktiviteter | Kalender | Alla aktiviteter i Home Assistants kalender, inställda och flyttade markeras i titeln. |
+
+### Sensorer efter typ av lag
+
+Med användarnamn och lösenord läses lagets idrott och kalenderns typfilter av. Det avgör vilka sensorer som är på från början:
+
+| Typ av lag | Känns igen på | På från början |
+|---|---|---|
+| Lagidrott (innebandy, fotboll …) | Typfiltret har *Matcher* | Träning och match |
+| Scoutkår | Idrotten är *Scouting* | Nästa möte |
+| Övriga idrotter (friidrott, golf, orientering …) | Inget av ovan | Träning och Nästa tävling |
+
+Övriga sensorer finns kvar men är avstängda och kan slås på under entiteten. Med personnyckel, eller om sidan inte gick att läsa, är träning och match på som tidigare. Regeln gäller bara när sensorn skapas: redan befintliga sensorer behåller sitt läge.
+
+Träningssensorerna räknar bara aktiviteter av typen Träningar, plus aktiviteter utan känd typ. Möten och tävlingar räknas inte längre som träning.
 
 ## Installation
 
@@ -27,7 +43,7 @@ Kopiera mappen `custom_components/svenskalag` till `config/custom_components/` o
 
 ### Användarnamn och lösenord (rekommenderas för lag)
 
-1. Lägg till integrationen och välj *Användarnamn och lösenord*. Ange sajtens adress (till exempel `www.ingaroif.se`), användarnamn och lösenord.
+1. Lägg till integrationen och välj *Användarnamn och lösenord*. Ange sajtens adress (till exempel `www.ingaroif.se`), användarnamn och lösenord. Inloggningen gäller per förening: lägg till en koppling för varje förening (till exempel en för fotbollsklubben och en för scoutkåren) och lagen under respektive koppling. Du kan också skriva föreningens namn i adressfältet, till exempel `ingarö`, och välja föreningen i en lista från Svenskalags föreningssökning. Har föreningen ingen egen domän kan du även ange `www.svenskalag.se/<förening>` direkt. Då hämtas lagväljaren från föreningens sida, och föreningens egen sida finns med först i listan.
 2. Välj det första laget i listan, som hämtas från föreningens offentliga meny. Inloggningen kontrolleras mot det laget.
 3. Fler lag lägger du till med **Lägg till lag** på integrationens sida. Den listan hämtas inloggad och innehåller även dolda och interna sidor (markerade). Saknas laget i listan, eller går listan inte att läsa, skriver du lagets slug själv, till exempel `ingaroif-innebandy-innebandyp2015`. Slugen finns i lagets adress.
 4. Varje lag visas som en undergrupp under inloggningen, med egna entiteter och statistik.
@@ -36,15 +52,19 @@ Lägg gärna till nya lag senare på samma sätt. Lag som redan är tillagda kan
 
 ### Personnyckel (API)
 
-1. Skapa en personnyckel under *Kopplingar till andra tjänster* i Svenskalag. Nyckeln börjar med `slc_`.
+1. Skaffa en personnyckel (börjar med `slc_`). Enligt Svenskalags API-dokumentation skapas den under *Kopplingar till andra tjänster*, men den menyn finns inte för alla konton. Hittar du den inte, fråga Svenskalags support. Använd annars inloggning med användarnamn och lösenord.
 2. Lägg till integrationen och välj *Personnyckel (API)*. En personnyckel ger en enda post utan lag.
+
+Med personnyckel får aktiviteterna även attributet `withdraw_deadline` (sista tid att ångra en anmälan). Det finns inte vid inloggning med användarnamn och lösenord.
 
 ## Uppdateringar
 
 - Data hämtas med det inställda intervallet (standard 12 timmar), plus en extra gång en timme före varje aktivitets start, vid start och vid slut.
-- Vid inloggning med användarnamn och lösenord sparas aktivitetssidorna (tid, plats, inställd) mellan uppdateringarna: de hämtas om högst en gång per dygn för aktiviteter inom 7 dagar och en gång per vecka för övriga. En ändring eller inställd aktivitet längre fram kan alltså synas först efter upp till en vecka. Närvaro och kallelser för aktiviteter inom 4 veckor läses högst en gång per dygn, plus en timme före start, vid start och vid slut.
+- Vid inloggning med användarnamn och lösenord läses aktiviteterna direkt från kalenderns månadssidor (titel, tid, plats, inställd). Bara för aktiviteter från i går till 7 dagar framåt hämtas även aktivitetens egen sida, för samlingstid, samlingsplats och motståndare; den sparas och hämtas om högst en gång per dygn. Längre fram saknas därför samlingsuppgifter tills aktiviteten är inom en vecka.
 - Kalendersidorna för innevarande och nästa månad läses vid varje uppdatering, senare månader högst en gång per vecka.
-- De sparade aktivitetssidorna ligger kvar efter omstart (i Home Assistants `.storage`, utan namn på personer). Första gången, när inget finns sparat, läses bara sidorna för innevarande och nästa månad så att Home Assistants uppstart inte fördröjs; resten hämtas i en extra uppdatering 2 minuter senare.
+- De sparade aktivitetssidorna ligger kvar efter omstart (i Home Assistants `.storage`, utan namn på personer).
+- Har kontot inte administratörsrätt i laget (till exempel som förälder) läses aktiviteterna från kalendern, och samlingstid, antal kallade och antal anmälda från aktivitetens sida. Sidor som sajten nekar (redigering, närvaro, kallelsedetaljer, SMS) frågas inte efter igen förrän Home Assistant startas om. Typen gissas då ur titeln, så "Scoutmöte" blir Möte, medan en titel som "Julfest" saknar typ.
+- Inloggningens cookies sparas på samma ställe, så integrationen slipper logga in på nytt efter en omstart. Om sajten inte längre godtar dem loggar den in som vanligt. Cookies visas aldrig i loggar eller diagnostik.
 
 ## Begränsningar
 
@@ -186,6 +206,8 @@ Med användarnamn och lösenord läser integrationen också:
 ## Deltagare och ledare
 
 Sensorerna *Anmälda nästa träning* och *Anmälda nästa match* har attributen `players` och `leaders`, som delar upp de anmälda i spelare och ledare (spelare är alla utom ledare, samma definition som Svenskalags eget formulär för kallelser). Uppdelningen bygger på medlemstypen i närvarosidans data och kräver att varje person där har ett medlemstyp-fält. Om sajten inte visar det blir attributen `null`, medan totalantalet (sensorns state) fortsätter att visas som vanligt.
+
+Vid inloggning med användarnamn och lösenord har aktiviteter inom 7 dagar även attributet `member_replies`: varje person på kontot som är kallad (du själv och kopplade barn) med sitt svar, `yes`, `no` eller `unanswered`. Det läses från aktivitetens sida högst en gång per dygn per aktivitet. Namnen visas som på sajten och hamnar inte i loggar eller diagnostik.
 
 ## Kalender
 
