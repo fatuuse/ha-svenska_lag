@@ -16,14 +16,8 @@
       "next_training_invited": {
         "default": "mdi:email-arrow-right-outline"
       },
-      "next_training_not_attending": {
-        "default": "mdi:email-alert-outline"
-      },
       "next_match_invited": {
         "default": "mdi:email-arrow-right-outline"
-      },
-      "next_match_not_attending": {
-        "default": "mdi:email-alert-outline"
       },
       "unanswered_invitations": {
         "default": "mdi:email-alert"
@@ -42,6 +36,12 @@
       },
       "team_stats": {
         "default": "mdi:scoreboard-outline"
+      },
+      "next_meeting": {
+        "default": "mdi:account-group"
+      },
+      "next_competition": {
+        "default": "mdi:trophy-outline"
       }
     },
     "binary_sensor": {

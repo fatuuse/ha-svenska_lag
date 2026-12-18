@@ -7,7 +7,7 @@ Person key (API) logins are single entries without teams.
 
 from __future__ import annotations
 
-from typing import Any
+from typing import Any, Final
 
 import aiohttp
 import voluptuous as vol
@@ -42,7 +42,7 @@ from .const import (
     DOMAIN,
     SUBENTRY_TYPE_TEAM,
 )
-from .web_client import SvenskalagWebClient
+from .web_client import SvenskalagWebClient, async_search_clubs
 
 STEP_TOKEN_SCHEMA = vol.Schema({vol.Required(CONF_TOKEN): str})
 
@@ -63,12 +63,25 @@ STEP_TEAM_SCHEMA = vol.Schema(
 
 STEP_PASSWORD_SCHEMA = vol.Schema({vol.Required(CONF_PASSWORD): str})
 
+CONF_CLUB: Final = "club"
+CLUB_HOST: Final = "www.svenskalag.se"
+
 
 def _clean_domain(value: str) -> str:
+    """ "www.club.se", or "www.svenskalag.se/<club>" for clubs without a domain.
+
+    Any further path (a team page, the calendar) is dropped: the host alone,
+    plus the club's slug only on svenskalag.se.
+    """
     value = value.strip()
     for prefix in ("https://", "http://"):
         value = value.removeprefix(prefix)
-    return value.strip("/")
+    host, _, path = value.strip("/").partition("/")
+    host = host.lower()
+    club = path.split("/", 1)[0].split("?", 1)[0].split("#", 1)[0]
+    if club and host.removeprefix("www.") == "svenskalag.se":
+        return f"{host}/{club.lower()}"
+    return host
 
 
 def _clean_slug(value: str) -> str:
@@ -118,6 +131,25 @@ async def _async_check_login(
         await client.async_login()
     finally:
         await session.close()
+
+
+async def _async_search_clubs(query: str) -> list[dict[str, Any]]:
+    """Clubs matching a name, from Svenskalag's public search. Raises SvenskalagError."""
+    session = aiohttp.ClientSession()
+    try:
+        return await async_search_clubs(session, query)
+    finally:
+        await session.close()
+
+
+def _looks_like_address(value: str) -> bool:
+    """A site address has a dot ("www.club.se"); a club name to search for doesn't."""
+    return "." in value
+
+
+def _club_label(club: dict[str, Any]) -> str:
+    details = ", ".join(part for part in (club["sport"], club["commune"]) if part)
+    return f"{club['name']} – {details}" if details else club["name"]
 
 
 async def _async_fetch_club_teams(
@@ -193,6 +225,9 @@ class SvenskalagConfigFlow(
 
     VERSION = 1
     _credentials: dict[str, str]
+    # Set when the address field held a club name: the form input and the hits.
+    _login_input: dict[str, Any]
+    _club_hits: list[dict[str, Any]]
 
     @classmethod
     @callback
@@ -216,21 +251,76 @@ class SvenskalagConfigFlow(
     async def async_step_credentials(
         self, user_input: dict[str, Any] | None = None
     ) -> ConfigFlowResult:
-        """First step: the login. The next step asks for the first team."""
+        """First step: the login. The next step asks for the first team.
+
+        The address field also takes a club's name: then the club is picked
+        from Svenskalag's public search in a step of its own.
+        """
+        errors: dict[str, str] = {}
         if user_input is not None:
-            domain = _clean_domain(user_input[CONF_DOMAIN])
-            username = user_input[CONF_USERNAME].strip()
-            await self.async_set_unique_id(f"{domain}/{username}".lower())
-            self._abort_if_unique_id_configured()
-            self._credentials = {
-                CONF_DOMAIN: domain,
-                CONF_USERNAME: username,
-                CONF_PASSWORD: user_input[CONF_PASSWORD],
-            }
-            return await self.async_step_team()
+            address = user_input[CONF_DOMAIN].strip()
+            if _looks_like_address(address):
+                return await self._async_set_credentials(
+                    _clean_domain(address), user_input
+                )
+            try:
+                clubs = await _async_search_clubs(address)
+            except SvenskalagError:
+                errors["base"] = "cannot_connect"
+            else:
+                if clubs:
+                    self._login_input = user_input
+                    self._club_hits = clubs
+                    return await self.async_step_club()
+                errors[CONF_DOMAIN] = "no_club_found"
         return self.async_show_form(
-            step_id="credentials", data_schema=STEP_CREDENTIALS_SCHEMA
+            step_id="credentials",
+            data_schema=self.add_suggested_values_to_schema(
+                STEP_CREDENTIALS_SCHEMA,
+                {k: v for k, v in (user_input or {}).items() if k != CONF_PASSWORD},
+            ),
+            errors=errors,
         )
+
+    async def async_step_club(
+        self, user_input: dict[str, Any] | None = None
+    ) -> ConfigFlowResult:
+        """Pick the club among the search hits."""
+        if user_input is not None:
+            slug = user_input[CONF_CLUB]
+            if any(club["slug"] == slug for club in self._club_hits):
+                return await self._async_set_credentials(
+                    f"{CLUB_HOST}/{slug}", self._login_input
+                )
+        options = [
+            SelectOptionDict(value=club["slug"], label=_club_label(club))
+            for club in self._club_hits
+        ]
+        return self.async_show_form(
+            step_id="club",
+            data_schema=vol.Schema(
+                {
+                    vol.Required(CONF_CLUB): SelectSelector(
+                        SelectSelectorConfig(
+                            options=options, mode=SelectSelectorMode.LIST
+                        )
+                    )
+                }
+            ),
+        )
+
+    async def _async_set_credentials(
+        self, domain: str, user_input: dict[str, Any]
+    ) -> ConfigFlowResult:
+        username = user_input[CONF_USERNAME].strip()
+        await self.async_set_unique_id(f"{domain}/{username}".lower())
+        self._abort_if_unique_id_configured()
+        self._credentials = {
+            CONF_DOMAIN: domain,
+            CONF_USERNAME: username,
+            CONF_PASSWORD: user_input[CONF_PASSWORD],
+        }
+        return await self.async_step_team()
 
     async def async_step_team(
         self, user_input: dict[str, Any] | None = None

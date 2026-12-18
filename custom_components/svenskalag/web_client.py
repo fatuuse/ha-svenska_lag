@@ -20,9 +20,11 @@ import re
 import time
 from dataclasses import dataclass, field
 from datetime import date, datetime, timedelta
+from datetime import time as time_of_day
 from html.parser import HTMLParser
+from http.cookies import CookieError, SimpleCookie
 from typing import Any, Final
-from urllib.parse import urljoin, urlparse
+from urllib.parse import urlencode, urljoin, urlparse
 
 import aiohttp
 from homeassistant.util import dt as dt_util
@@ -37,6 +39,8 @@ from .const import (
     EDIT_PAGE_NEAR_MAX_AGE,
     FAR_MONTH_MAX_AGE,
     MAX_UNREADABLE_PAGES,
+    MEMBER_REPLIES_DAYS,
+    MEMBER_REPLIES_MAX_AGE,
     PRE_START_REFRESH,
     SHARED_PAGE_MAX_AGE,
     SMS_BALANCE_MAX_AGE,
@@ -133,6 +137,320 @@ class _PageParser(HTMLParser):
         if tag in self._stack:
             idx = len(self._stack) - 1 - self._stack[::-1].index(tag)
             del self._stack[idx:]
+
+
+_TIME_RE = re.compile(r"\b(\d{1,2})[:.](\d{2})\b")
+
+
+class _CalendarRowParser(HTMLParser):
+    """Reads activity rows from a calendar month page.
+
+    Rows look like this (layout as also read by svenskalag-cli, MIT):
+    <tr class="clickable-row [danger]">
+      <td><a href="/<team>/aktivitet/<id>/..."><span class="date"><b>24</b>...</span></a></td>
+      <td><a ...>07:05<br><span>07:50</span></a></td>
+      <td><a ...><span class="activity-name">Name</span><br>
+          <span class="text-muted small">Place</span></a></td>
+    </tr>
+    The day is only on the first row of each day; later rows inherit it.
+    "danger" marks a cancelled activity.
+    """
+
+    def __init__(self) -> None:
+        super().__init__(convert_charrefs=True)
+        self.rows: list[dict[str, Any]] = []
+        self._day: int | None = None
+        self._row: dict[str, Any] | None = None
+        self._td = -1
+        self._in_date = False
+        self._capture: str | None = None
+
+    def handle_starttag(self, tag: str, attrs: list[tuple[str, str | None]]) -> None:
+        attr = dict(attrs)
+        classes = (attr.get("class") or "").split()
+        if tag == "tr":
+            self._row = {
+                "classes": classes,
+                "href": None,
+                "times": "",
+                "title": "",
+                "location": "",
+                "day_text": "",
+            }
+            self._td = -1
+            return
+        if self._row is None:
+            return
+        if tag == "td":
+            self._td += 1
+        elif tag == "a" and self._row["href"] is None:
+            href = attr.get("href") or ""
+            if "/aktivitet/" in href or "/match/" in href:
+                self._row["href"] = href
+        elif tag == "span" and "date" in classes:
+            self._in_date = True
+        elif tag == "b" and self._in_date:
+            self._capture = "day_text"
+        elif tag == "span" and "activity-name" in classes:
+            self._capture = "title"
+        elif (
+            tag == "span"
+            and "text-muted" in classes
+            and "small" in classes
+            and self._td == 2
+        ):
+            self._capture = "location"
+
+    def handle_endtag(self, tag: str) -> None:
+        if tag in ("span", "b"):
+            if tag == "span" and self._capture is None:
+                self._in_date = False
+            self._capture = None
+        elif tag == "tr" and self._row is not None:
+            self._finish_row(self._row)
+            self._row = None
+
+    def handle_data(self, data: str) -> None:
+        if self._row is None:
+            return
+        if self._capture:
+            self._row[self._capture] += data
+        if self._td == 1:
+            self._row["times"] += f" {data}"
+
+    def _finish_row(self, row: dict[str, Any]) -> None:
+        day_text = row["day_text"].strip()
+        if day_text.isdigit():
+            self._day = int(day_text)
+        if "clickable-row" not in row["classes"] or not row["href"]:
+            return
+        times = [f"{int(h):02d}:{m}" for h, m in _TIME_RE.findall(row["times"])]
+        self.rows.append(
+            {
+                "href": row["href"],
+                "day": self._day,
+                "start": times[0] if times else None,
+                "end": times[1] if len(times) > 1 else None,
+                "title": " ".join(row["title"].split()) or None,
+                "location": " ".join(row["location"].split()) or None,
+                "cancelled": "danger" in row["classes"],
+            }
+        )
+
+
+class _MemberReplyParser(HTMLParser):
+    """Each family member's answer on a logged-in activity page.
+
+    One <tbody data-memberid="…"> per person on the account who is invited,
+    the name in its first <b>, and either an active answer button
+    (.reply-button.accept / .decline with "active" or "selected") or a badge
+    (<span class="sl-badge">Kommer | Kan ej | Ej svarat</span>).
+    Layout as also read by svenskalag-cli (MIT).
+    """
+
+    def __init__(self) -> None:
+        super().__init__(convert_charrefs=True)
+        self.members: list[dict[str, Any]] = []
+        self._member: dict[str, Any] | None = None
+        self._capture: str | None = None
+
+    def handle_starttag(self, tag: str, attrs: list[tuple[str, str | None]]) -> None:
+        attr = dict(attrs)
+        classes = (attr.get("class") or "").split()
+        if tag == "tbody":
+            member_id = attr.get("data-memberid") or attr.get("data-member-id")
+            if member_id:
+                self._member = {
+                    "member_id": member_id,
+                    "name": "",
+                    "button": None,
+                    "badges": [],
+                    "_name_done": False,
+                }
+            return
+        if self._member is None:
+            return
+        if tag == "b" and not self._member["_name_done"]:
+            self._capture = "name"
+        elif tag == "span" and "sl-badge" in classes:
+            self._member["badges"].append("")
+            self._capture = "badge"
+        if "reply-button" in classes and ({"active", "selected"} & set(classes)):
+            if "accept" in classes:
+                self._member["button"] = "yes"
+            elif "decline" in classes:
+                self._member["button"] = "no"
+        if tag == "input" and "checked" in attr and self._member["button"] is None:
+            # A checked radio inside the answer label also marks the answer.
+            value = (attr.get("value") or "").casefold()
+            if value in ("1", "true", "yes", "accept"):
+                self._member["button"] = "yes"
+            elif value in ("0", "false", "no", "decline"):
+                self._member["button"] = "no"
+
+    def handle_endtag(self, tag: str) -> None:
+        if self._member is None:
+            return
+        if tag == "b" and self._capture == "name":
+            self._member["_name_done"] = True
+            self._capture = None
+        elif tag == "span" and self._capture == "badge":
+            self._capture = None
+        elif tag == "tbody":
+            self._finish(self._member)
+            self._member = None
+
+    def handle_data(self, data: str) -> None:
+        if self._member is None or self._capture is None:
+            return
+        if self._capture == "name":
+            self._member["name"] += data
+        else:
+            self._member["badges"][-1] += data
+
+    def _finish(self, member: dict[str, Any]) -> None:
+        badges = [" ".join(b.split()).casefold() for b in member["badges"]]
+        response = member["button"]
+        if response is None:
+            if "kommer" in badges:
+                response = "yes"
+            elif "kan ej" in badges or "kommer ej" in badges:
+                response = "no"
+            else:
+                response = "unanswered"
+        self.members.append(
+            {
+                "member_id": member["member_id"],
+                "name": " ".join(member["name"].split()) or None,
+                "response": response,
+            }
+        )
+
+
+# The page's "Anmälda" list (everyone's answers, in tabs) also uses
+# <tbody data-memberid>; only the part above it is about the account's own family.
+_GATHERING_RE: Final = re.compile(
+    r'<b class="grey">\s*Samling:\s*(\d{1,2})[:.](\d{2})\s*(?:,\s*([^<]*?))?\s*</b>'
+)
+
+
+def _parse_gathering(html_text: str) -> tuple[time_of_day, str | None] | None:
+    """ "Samling: 18:00" or "Samling: 18:00, <place>" from an activity page."""
+    match = _GATHERING_RE.search(html_text)
+    if match is None:
+        return None
+    hour, minute = int(match.group(1)), int(match.group(2))
+    if hour > 23 or minute > 59:
+        return None
+    place = html.unescape(match.group(3) or "").strip() or None
+    return time_of_day(hour, minute), place
+
+
+_ANSWER_TAB_RE: Final = re.compile(
+    r'class="[^"]*\b(accept|decline|no-answer)\b[^"]*"[^>]*>[^<]*<br\s*/?>\s*(\d+)\+(\d+)'
+)
+_INVITED_TOTAL_RE: Final = re.compile(
+    r"(\d+)\s+personer\s+(?:är|var|&#228;r)\s+kallade"
+)
+
+
+def _parse_activity_counts(html_text: str) -> dict[str, int]:
+    """Counts shown on an activity page to anyone who may sign up.
+
+    "Kommer 16+3", "Kan ej 3+5", "Kallade 2+3" (members+leaders) and
+    "32 personer är kallade". Only the keys found are returned.
+    """
+    counts: dict[str, int] = {}
+    names = {"accept": "attending", "decline": "declined", "no-answer": "unanswered"}
+    for kind, members, leaders in _ANSWER_TAB_RE.findall(html_text):
+        key = names[kind]
+        if f"{key}_members" not in counts:
+            counts[f"{key}_members"] = int(members)
+            counts[f"{key}_leaders"] = int(leaders)
+    total = _INVITED_TOTAL_RE.search(html_text)
+    if total:
+        counts["invited"] = int(total.group(1))
+    return counts
+
+
+_ATTENDANCE_LIST_RE: Final = re.compile(
+    r'id="attendanceList"|<h3>\s*Anm(?:&#228;|ä)lda\s*</h3>', re.IGNORECASE
+)
+
+
+def _parse_member_replies(html_text: str) -> list[dict[str, Any]]:
+    """The account's own family members' answers, never the full attendance list."""
+    cut = _ATTENDANCE_LIST_RE.search(html_text)
+    parser = _MemberReplyParser()
+    parser.feed(html_text[: cut.start()] if cut else html_text)
+    return parser.members
+
+
+_SPORT_RE: Final = re.compile(r'setTargeting\(\s*"Sport"\s*,\s*"([^"]*)"\s*\)')
+_EVENT_TYPE_SELECT_RE: Final = re.compile(
+    r'<select[^>]*id="EventTypeId"[^>]*>(.*?)</select>', re.DOTALL | re.IGNORECASE
+)
+_OPTION_VALUE_RE: Final = re.compile(r'<option[^>]*value="(\d+)"')
+
+
+def _parse_team_profile(html_text: str) -> dict[str, Any] | None:
+    """The team's sport and the activity types its calendar filter offers.
+
+    The sport comes from the page's ad targeting ("Innebandy", "Scouting").
+    Only team sports offer Matcher (7) in the filter. None if neither is found.
+    """
+    sport_match = _SPORT_RE.search(html_text)
+    select = _EVENT_TYPE_SELECT_RE.search(html_text)
+    type_ids = (
+        sorted({int(v) for v in _OPTION_VALUE_RE.findall(select.group(1))})
+        if select
+        else []
+    )
+    sport = html.unescape(sport_match.group(1)).strip() if sport_match else ""
+    if not sport and not type_ids:
+        return None
+    return {"sport": sport or None, "eventTypes": type_ids}
+
+
+def _type_id_from_title(title: str | None, is_game: bool) -> int | None:
+    """Best guess at the activity type from a calendar row (no type there)."""
+    if is_game:
+        return 7
+    folded = (title or "").casefold()
+    for type_id, name in EVENT_TYPES.items():
+        if folded.startswith(name.casefold()):
+            return type_id
+    # Inside a word too ("Scoutmöte", "Ledarträning"): the earliest one wins.
+    found = [
+        (folded.find(name.casefold()), type_id)
+        for type_id, name in EVENT_TYPES.items()
+        if type_id != 4 and name.casefold() in folded
+    ]
+    return min(found)[1] if found else None
+
+
+def _row_to_schedule(
+    row: dict[str, Any], activity_id: int
+) -> tuple[dict[str, Any], dict[str, Any]] | None:
+    """(series, schedule) for _map_schedule from a calendar row, or None if incomplete."""
+    if not row.get("date") or not row.get("start"):
+        return None
+    start = f"{row['date']}T{row['start']}:00"
+    end = None
+    if row.get("end"):
+        end_day = date.fromisoformat(row["date"])
+        if row["end"] <= row["start"]:  # ends after midnight
+            end_day += timedelta(days=1)
+        end = f"{end_day.isoformat()}T{row['end']}:00"
+    series = {"scheduleText": row.get("title"), "eventTypeId": row.get("type_id")}
+    schedule = {
+        "id": activity_id,
+        "text": row.get("title"),
+        "scheduleDate": start,
+        "scheduleToDate": end,
+        "place": row.get("location"),
+    }
+    return series, schedule
 
 
 def _activity_from_link(url: str, team_slug: str) -> tuple[str, bool] | None:
@@ -256,6 +574,16 @@ def _has_schedule_within(
         if start_iso is not None and datetime.fromisoformat(start_iso) <= cutoff:
             return True
     return False
+
+
+def _all_before(schedules: list[dict[str, Any]], moment: datetime, tz: Any) -> bool:
+    """Whether every occurrence with a known start began before `moment`."""
+    starts = [
+        datetime.fromisoformat(start_iso)
+        for schedule in schedules
+        if (start_iso := _to_aware_iso(schedule.get("scheduleDate"), tz)) is not None
+    ]
+    return bool(starts) and all(start < moment for start in starts)
 
 
 def _refresh_points(start: datetime, end: datetime | None) -> list[datetime]:
@@ -668,6 +996,17 @@ _PERSONAL_SERIES_KEYS: Final = ("addedByUserFullName", "scheduleEditedByUserFull
 _ICON_RE = re.compile(r"<i\b.*?</i>", re.DOTALL)
 
 
+_TITLE_RE = re.compile(r"<title>(.*?)</title>", re.DOTALL | re.IGNORECASE)
+
+
+def _page_title(html_text: str) -> str | None:
+    """The page's <title>, unescaped and trimmed, or None."""
+    match = _TITLE_RE.search(html_text)
+    if match is None:
+        return None
+    return " ".join(html.unescape(match.group(1)).split()) or None
+
+
 def _parse_club_nav_teams(html_text: str) -> list[dict[str, Any]] | None:
     """Return every team page in the club from the site's top menu.
 
@@ -895,6 +1234,103 @@ def _parse_team_stats(html_text: str) -> list[dict[str, Any]] | None:
     return result
 
 
+CLUB_SEARCH_URL: Final = "https://www.svenskalag.se/sok/__data.json"
+_CLUB_SLUG_RE = re.compile(r"^[a-z0-9][a-z0-9-]*$")
+
+
+def _decode_sveltekit(data: list[Any]) -> Any:
+    """Rebuild a SvelteKit __data.json node ("devalue" format).
+
+    The node is one flat list; numbers inside objects and lists point at other
+    entries in it, starting from entry 0. Negative numbers stand for
+    undefined and similar constants, and come back as None. Typed values
+    (dates, maps) are not used by the search and come back as None too.
+    """
+    cache: dict[int, Any] = {}
+
+    def hydrate(index: int, depth: int = 0) -> Any:
+        if index < 0 or index >= len(data) or depth > 50:
+            return None
+        if index in cache:
+            return cache[index]
+        value = data[index]
+        result: Any
+        if isinstance(value, dict):
+            result = {
+                key: hydrate(ref, depth + 1) if isinstance(ref, int) else None
+                for key, ref in value.items()
+            }
+        elif isinstance(value, list):
+            if value and isinstance(value[0], str):
+                result = None
+            else:
+                result = [
+                    hydrate(ref, depth + 1) if isinstance(ref, int) else None
+                    for ref in value
+                ]
+        else:
+            result = value
+        cache[index] = result
+        return result
+
+    return hydrate(0) if data else None
+
+
+def _parse_club_search(payload: Any) -> list[dict[str, Any]]:
+    """Clubs from the search's __data.json: [{"slug", "name", "sport", "commune"}]."""
+    if not isinstance(payload, dict):
+        return []
+    for node in payload.get("nodes") or []:
+        if not isinstance(node, dict) or node.get("type") != "data":
+            continue
+        data = node.get("data")
+        root = _decode_sveltekit(data) if isinstance(data, list) else None
+        if not isinstance(root, dict) or not isinstance(root.get("results"), list):
+            continue
+        clubs: list[dict[str, Any]] = []
+        for hit in root["results"]:
+            if not isinstance(hit, dict):
+                continue
+            slug = str(hit.get("userName") or "").strip().lower()
+            if not _CLUB_SLUG_RE.match(slug):
+                continue
+            clubs.append(
+                {
+                    "slug": slug,
+                    "name": str(hit.get("clubName") or slug),
+                    "sport": hit.get("sportName") or None,
+                    "commune": hit.get("communeName") or None,
+                }
+            )
+        return clubs
+    return []
+
+
+async def async_search_clubs(
+    session: aiohttp.ClientSession, query: str
+) -> list[dict[str, Any]]:
+    """Search Svenskalag's public club list, as www.svenskalag.se/sok does.
+
+    No login. Raises SvenskalagError if the search can't be read.
+    """
+    params = urlencode({"q": query, "page": 1, "communeId": "", "sportId": ""})
+    timeout = aiohttp.ClientTimeout(total=30)
+    try:
+        async with session.get(f"{CLUB_SEARCH_URL}?{params}", timeout=timeout) as resp:
+            if resp.status >= 400:
+                raise SvenskalagError(f"HTTP {resp.status} från föreningssökningen")
+            text = await resp.text()
+    except (aiohttp.ClientError, TimeoutError) as err:
+        raise SvenskalagError(f"Föreningssökningen misslyckades: {err}") from err
+    try:
+        payload = json.loads(text)
+    except ValueError as err:
+        raise SvenskalagError("Föreningssökningen svarade inte med JSON") from err
+    clubs = _parse_club_search(payload)
+    _LOGGER.debug("Club search: %d hits", len(clubs))
+    return clubs
+
+
 @dataclass
 class SharedAccountData:
     """Pages that belong to the login, not to a team, shared by its teams.
@@ -906,6 +1342,18 @@ class SharedAccountData:
     pending_invites: dict[str, int] | None = None
     fetched_at: datetime | None = None
     lock: asyncio.Lock = field(default_factory=asyncio.Lock)
+
+
+# Where the site sends a logged-in user who may not open an admin page.
+_NO_ACCESS_MARK: Final = "/admin/ingen-behorighet"
+
+
+class NoAccess(SvenskalagError):
+    """The account may not open this page (not an admin for the team)."""
+
+
+# Kept for the edit-page code and tests that name it.
+EditPageNoAccess = NoAccess
 
 
 class SvenskalagWebClient:
@@ -935,19 +1383,41 @@ class SvenskalagWebClient:
         self.fetch_sms_balance = False
         # Last SMS balance read: (fetched at, numbers). See SMS_BALANCE_MAX_AGE.
         self._sms_balance: tuple[datetime, dict[str, Any]] | None = None
+        # Calendar rows by absolute link, as last read from a month page.
+        self._calendar_rows: dict[str, dict[str, Any]] = {}
         # Activity links of months after next: (year, month) -> (read at, links).
         self._month_cache: dict[tuple[int, int], tuple[datetime, list[str]]] = {}
+        # Sport and calendar filter types, from the latest month page read.
+        self.team_profile: dict[str, Any] | None = None
+        # Family members' answers per activity id: (read at, members).
+        self._reply_cache: dict[Any, tuple[datetime, list[dict[str, Any]]]] = {}
+        # Gathering read from the same activity page: (time, place or None).
+        self._gathering_cache: dict[Any, tuple[time_of_day, str | None] | None] = {}
+        # Answer counts read from the same page (see _parse_activity_counts).
+        self._counts_cache: dict[Any, dict[str, int]] = {}
         # Last invite rows per edit page id and attendance per occurrence id,
         # with when they were read. See DETAIL_MAX_AGE and _is_due.
         self._invite_cache: dict[str, tuple[datetime, dict[int, dict[str, Any]]]] = {}
         self._presence_cache: dict[
             Any, tuple[datetime, int | None, dict[str, Any] | None]
         ] = {}
-        self._domain = domain
+        # "www.club.se" for a club with its own domain, or
+        # "www.svenskalag.se/<club>" for one that lives under svenskalag.se.
+        host, _, club = domain.strip("/").partition("/")
+        self._domain = host
+        self._club_slug = club.split("/", 1)[0]
+        # Club-level pages: the domain root, or /<club> under svenskalag.se.
+        self._club_root = (
+            f"https://{host}/{self._club_slug}"
+            if self._club_slug
+            else f"https://{host}"
+        )
         self._team_slug = team_slug
         self._username = username
         self._password = password
         self._logged_in = False
+        # Logged in with cookies saved before a restart, not yet confirmed.
+        self._session_restored = False
         # The page fetched to verify a fresh login, reused by the first
         # matching month lookup below instead of being fetched twice.
         self._verified_month_cache: tuple[int, int, str, str] | None = None
@@ -956,10 +1426,19 @@ class SvenskalagWebClient:
         self._page_cache: dict[
             str, tuple[datetime, dict[str, Any], list[dict[str, Any]]]
         ] = {}
-        # Per kind (match pages vs. activity pages): set once the team-scoped
-        # edit pages stop carrying the data and the club-level path (no team
-        # slug) has been seen to work. Match pages still work per team.
-        self._use_root_edit_pages: dict[bool, bool] = {True: False, False: False}
+        # Per kind (match pages vs. activity pages): whether to try the
+        # club-level path (no team slug) first. Since December 2026 activity
+        # pages only carry their data there; match pages still work per team.
+        # Flipped by _async_activity_page if the site changes again.
+        self._use_root_edit_pages: dict[bool, bool] = {True: False, False: True}
+        # Per kind: edit pages found unreadable this session (typically no
+        # admin rights, as for a parent). Then activities come from their
+        # calendar rows, and the gathering from the activity page.
+        self._edit_pages_unavailable: dict[bool, bool] = {True: False, False: False}
+        # Pages this login may not open for the team, found this session:
+        # "presence", "invites", "sms". Not asked for again until a restart;
+        # counts then come from the activity page where it has them.
+        self._denied: set[str] = set()
         # Step-by-step report from the last update. Shown in diagnostics.
         self.last_report: dict[str, Any] = {}
 
@@ -992,8 +1471,12 @@ class SvenskalagWebClient:
                     len(text),
                     (time.monotonic() - started) * 1000,
                 )
+                if resp.status in (401, 403):
+                    raise NoAccess(f"HTTP {resp.status} från {url}")
                 if resp.status >= 400:
                     raise SvenskalagError(f"HTTP {resp.status} från {url}")
+                if _NO_ACCESS_MARK in str(resp.url):
+                    raise NoAccess(f"Ingen behörighet till {url}")
                 return str(resp.url), text
         except SvenskalagError:
             raise
@@ -1007,6 +1490,7 @@ class SvenskalagWebClient:
 
     async def async_login(self) -> None:
         self._logged_in = False
+        self._session_restored = False
         _, body = await self._fetch(
             self._url("logga-in"),
             post_data={"UserName": self._username, "UserPass": self._password},
@@ -1039,17 +1523,57 @@ class SvenskalagWebClient:
         else:
             final_url, html = await self._fetch(url)
         relogin = False
+        restored = self._session_restored
+        self._session_restored = False
+        if restored:
+            report["session_restored"] = self._is_authenticated(final_url, html)
         if not self._is_authenticated(final_url, html):
             # The session may have expired. Log in once more and retry.
             relogin = True
             await self.async_login()
-            final_url, html = await self._fetch(url)
+            # The login check just fetched this month's page; reuse it if
+            # it's the one wanted here instead of fetching it a third time.
+            verified = self._verified_month_cache
+            self._verified_month_cache = None
+            if verified is not None and verified[:2] == (year, month):
+                final_url, html = verified[2], verified[3]
+            else:
+                final_url, html = await self._fetch(url)
             if not self._is_authenticated(final_url, html):
                 raise SvenskalagAuthError("Sessionen är inte inloggad")
 
         parser = _PageParser()
         parser.feed(html)
         links = {urljoin(final_url, href) for href in parser.activity_hrefs}
+        rows = _CalendarRowParser()
+        rows.feed(html)
+        if profile := _parse_team_profile(html):
+            self.team_profile = profile
+        # Replace what an earlier read of this month left.
+        for stale_link in [
+            link
+            for link, row in self._calendar_rows.items()
+            if row.get("month") == (year, month)
+        ]:
+            del self._calendar_rows[stale_link]
+        seen_here: set[str] = set()
+        for row in rows.rows:
+            link = urljoin(final_url, row["href"])
+            links.add(link)
+            if row["day"] is None or link in seen_here:
+                continue
+            try:
+                row_date = date(year, month, row["day"])
+            except ValueError:
+                continue
+            # First row wins if a link shows on several days of one month.
+            seen_here.add(link)
+            self._calendar_rows[link] = {
+                **row,
+                "date": row_date.isoformat(),
+                "href": link,
+                "month": (year, month),
+            }
         own = [link for link in links if _activity_from_link(link, self._team_slug)]
         report["months"].append(
             {
@@ -1060,6 +1584,7 @@ class SvenskalagWebClient:
                 "td_links": len(parser.activity_hrefs),
                 "links": len(links),
                 "own": len(own),
+                "rows": len(rows.rows),
                 # Raw hrefs from the calendar, to see the link format. Contain no personal data.
                 "sample_hrefs": parser.activity_hrefs[:5],
             }
@@ -1093,6 +1618,60 @@ class SvenskalagWebClient:
             if isinstance(series, dict) and isinstance(schedules, list):
                 self._page_cache[url] = (fetched_at, series, schedules)
 
+    def _domain_matches(self, cookie_domain: str) -> bool:
+        cookie_domain = cookie_domain.lstrip(".").lower()
+        own = self._domain.lower()
+        return bool(cookie_domain) and (
+            own == cookie_domain or own.endswith(f".{cookie_domain}")
+        )
+
+    def export_session(self) -> list[dict[str, str]]:
+        """This site's login cookies, for reuse after a restart.
+
+        Saved in Home Assistant's .storage next to the account's password;
+        never logged or shown in diagnostics.
+        """
+        jar = getattr(self._session, "cookie_jar", None)
+        if not self._logged_in or jar is None:
+            return []
+        return [
+            {
+                "name": morsel.key,
+                "value": morsel.value,
+                "domain": morsel["domain"],
+                "path": morsel["path"] or "/",
+            }
+            for morsel in jar
+            if self._domain_matches(morsel["domain"])
+        ]
+
+    def import_session(self, cookies: list[dict[str, str]]) -> None:
+        """Restore cookies saved by export_session.
+
+        The client then counts as logged in; if the site no longer accepts
+        the cookies, the first calendar page shows it and a normal login
+        follows (see _fetch_month_links).
+        """
+        jar = getattr(self._session, "cookie_jar", None)
+        if jar is None or not isinstance(cookies, list):
+            return
+        restored: SimpleCookie = SimpleCookie()
+        for item in cookies:
+            try:
+                name, value, domain = item["name"], item["value"], item["domain"]
+                if not self._domain_matches(domain):
+                    continue
+                restored[name] = value
+            except (KeyError, TypeError, AttributeError, CookieError):
+                continue
+            restored[name]["domain"] = domain
+            restored[name]["path"] = item.get("path") or "/"
+        if not restored:
+            return
+        jar.update_cookies(restored)
+        self._logged_in = True
+        self._session_restored = True
+
     def _cached_page(
         self, url: str, now: datetime, tz: Any
     ) -> tuple[dict[str, Any], list[dict[str, Any]]] | None:
@@ -1105,11 +1684,73 @@ class SvenskalagWebClient:
         if entry is None:
             return None
         fetched_at, series, schedules = entry
-        near = _has_schedule_within(schedules, now, tz, EDIT_PAGE_NEAR_DAYS)
+        # Near: an occurrence from yesterday up to EDIT_PAGE_NEAR_DAYS ahead.
+        # Older ones (past activities still on this month's calendar) and
+        # later ones change rarely, so they are reused for a week.
+        near = _has_schedule_within(
+            schedules, now, tz, EDIT_PAGE_NEAR_DAYS
+        ) and not _all_before(schedules, now - timedelta(days=1), tz)
         max_age = EDIT_PAGE_NEAR_MAX_AGE if near else EDIT_PAGE_FAR_MAX_AGE
         if now - fetched_at >= max_age:
             return None
         return series, schedules
+
+    async def _async_add_calendar_activity(
+        self,
+        row: dict[str, Any],
+        url: str,
+        activity_id: int,
+        is_game: bool,
+        window: tuple[date, date, datetime, Any],
+        activities: list[dict[str, Any]],
+        report: dict[str, Any],
+    ) -> None:
+        """Build one activity from its calendar row, plus invite rows if near."""
+        start, end, now, tz = window
+        built = _row_to_schedule(
+            {**row, "type_id": _type_id_from_title(row.get("title"), is_game)},
+            activity_id,
+        )
+        page_report: dict[str, Any] = {
+            "id": str(activity_id),
+            "is_game": is_game,
+            "from_calendar": True,
+        }
+        report["activity_pages"].append(page_report)
+        if built is None:
+            report["dropped"]["no_start"] += 1
+            return
+        series, schedule = built
+        invite_info: dict[int, dict[str, Any]] = {}
+        if _has_schedule_within([schedule], now, tz):
+            key = str(activity_id)
+            saved = self._invite_cache.get(key)
+            if _is_due(
+                saved[0] if saved else None, now, _schedule_points([schedule], tz)
+            ):
+                invite_info = await self._async_invite_info(key)
+                self._invite_cache[key] = (now, invite_info)
+            else:
+                invite_info = saved[1] if saved else {}
+                page_report["invites_cached"] = True
+        mapped = _map_schedule(
+            series,
+            schedule,
+            self._team_slug,
+            is_game,
+            url,
+            tz,
+            invite_info.get(activity_id),
+        )
+        if mapped is None:
+            report["dropped"]["no_start"] += 1
+            return
+        mapped["isCancelled"] = bool(row.get("cancelled"))
+        day = datetime.fromisoformat(mapped["startsAt"]).date()
+        if start <= day <= end:
+            activities.append(mapped)
+        else:
+            report["dropped"]["out_of_range"] += 1
 
     def _edit_page_url(self, activity_id: str, is_game: bool, *, root: bool) -> str:
         path = (
@@ -1117,41 +1758,43 @@ class SvenskalagWebClient:
             if is_game
             else f"kalender/redigera-aktivitet/{activity_id}"
         )
-        # Club-level form: the same path straight under the domain, no team slug.
-        return f"https://{self._domain}/{path}" if root else self._url(path)
+        # Club-level form: the same path under the club root, no team slug.
+        return f"{self._club_root}/{path}" if root else self._url(path)
 
     async def _async_activity_page(
         self, activity_id: str, is_game: bool
     ) -> tuple[dict[str, Any], list[dict[str, Any]]]:
         """Fetch and parse one edit page.
 
-        Tries the team-scoped URL first. If that page no longer carries the
-        activity data, the club-level URL is tried, and used directly from
-        then on if it works.
+        Tries the preferred URL for the kind first (club-level for activity
+        pages, team-scoped for match pages, as the site works now). If that
+        page lacks the activity data, the other URL is tried, and preferred
+        from then on if it works.
         """
-        if self._use_root_edit_pages[is_game]:
-            _, page = await self._fetch(
-                self._edit_page_url(activity_id, is_game, root=True)
-            )
-            return _parse_activity_page(page)
-        _, page = await self._fetch(
-            self._edit_page_url(activity_id, is_game, root=False)
+        root = self._use_root_edit_pages[is_game]
+        # A redirect to "Ingen behörighet" raises NoAccess in _fetch: the
+        # account isn't an admin here, and the other URL form won't help.
+        final_url, page = await self._fetch(
+            self._edit_page_url(activity_id, is_game, root=root)
         )
+        if _NO_ACCESS_MARK in final_url:
+            raise NoAccess("Ingen behörighet till redigeringssidan")
         try:
             return _parse_activity_page(page)
-        except SvenskalagError as team_err:
+        except SvenskalagError as first_err:
             _, page = await self._fetch(
-                self._edit_page_url(activity_id, is_game, root=True)
+                self._edit_page_url(activity_id, is_game, root=not root)
             )
             try:
                 result = _parse_activity_page(page)
             except SvenskalagError:
-                raise team_err from None
+                raise first_err from None
             _LOGGER.debug(
-                "Team %s pages lack data; using club-level pages",
-                "match" if is_game else "activity",
+                "%s pages lack data at the %s URL; switching",
+                "Match" if is_game else "Activity",
+                "club-level" if root else "team",
             )
-            self._use_root_edit_pages[is_game] = True
+            self._use_root_edit_pages[is_game] = not root
             return result
 
     async def _async_invite_info(self, schedule_id: str) -> dict[int, dict[str, Any]]:
@@ -1160,9 +1803,18 @@ class SvenskalagWebClient:
             f"https://{self._domain}/api/v1/{self._team_slug}"
             f"/schedules/invites/activities?scheduleId={schedule_id}"
         )
+        if "invites" in self._denied:
+            return {}
         try:
             _, body = await self._fetch(url)
             payload = json.loads(body)
+        except NoAccess:
+            self._denied.add("invites")
+            _LOGGER.info(
+                "No access to invite details on team %s; using activity pages",
+                self._team_slug,
+            )
+            return {}
         except (SvenskalagError, ValueError) as err:
             _LOGGER.warning(
                 "Could not read invites for series %s: %s", schedule_id, err
@@ -1188,9 +1840,18 @@ class SvenskalagWebClient:
         type is present on each entry; otherwise its leaders/players are None.
         Fetches the page once and parses it both ways.
         """
+        if "presence" in self._denied:
+            return None, None
         url = self._url(f"controlpanel/presence/chooseparticipants/{activity_id}")
         try:
             _, html = await self._fetch(url)
+        except NoAccess:
+            self._denied.add("presence")
+            _LOGGER.info(
+                "No access to attendance pages on team %s; using activity pages",
+                self._team_slug,
+            )
+            return None, None
         except SvenskalagError as err:
             _LOGGER.warning(
                 "Could not read attendance for activity %s: %s", activity_id, err
@@ -1380,8 +2041,14 @@ class SvenskalagWebClient:
 
     async def async_get_sms_balance(self) -> dict[str, Any] | None:
         """Read the SMS balance now, and remember it. None if unavailable."""
+        if "sms" in self._denied:
+            return None
         try:
             _, page = await self._fetch(self._url("sms/skicka"))
+        except NoAccess:
+            self._denied.add("sms")
+            _LOGGER.info("No access to the SMS page on team %s", self._team_slug)
+            return None
         except SvenskalagError as err:
             _LOGGER.debug("SMS page not available: %s", err)
             return None
@@ -1441,16 +2108,32 @@ class SvenskalagWebClient:
     async def async_get_public_club_teams(self) -> list[dict[str, Any]] | None:
         """Return the club's public team pages, without logging in.
 
-        The club start page (https://<domain>/) carries the same club menu as
-        every other page. Logged out, hidden and internal pages are left out.
-        Used by the config flow before any team slug is known.
+        The club start page (https://<domain>/, or www.svenskalag.se/<club>)
+        carries the same club menu as every other page. Logged out, hidden and
+        internal pages are left out. Used by the config flow before any team
+        slug is known. Under svenskalag.se the club's own page comes first,
+        since it has a calendar of its own.
         """
         try:
-            _, page = await self._fetch(f"https://{self._domain}/")
+            _, page = await self._fetch(f"{self._club_root}/")
         except SvenskalagError as err:
             _LOGGER.debug("Public club menu not available: %s", err)
             return None
-        return _parse_club_nav_teams(page)
+        teams = _parse_club_nav_teams(page)
+        if (
+            self._club_slug
+            and teams is not None
+            and all(team["slug"] != self._club_slug for team in teams)
+        ):
+            teams.insert(
+                0,
+                {
+                    "slug": self._club_slug,
+                    "name": _page_title(page) or self._club_slug,
+                    "members_count": None,
+                },
+            )
+        return teams
 
     async def async_get_team_stats(self) -> list[dict[str, Any]] | None:
         """Return the team's season-by-season stats table, or None if there is none.
@@ -1509,6 +2192,30 @@ class SvenskalagWebClient:
         report["links_total"] = len(urls)
         self.pages_deferred = False
 
+        # Activities are built from their calendar row when it is complete,
+        # without fetching the edit page. Only activities from yesterday up to
+        # EDIT_PAGE_NEAR_DAYS ahead still get the edit page, for details the
+        # row lacks (gathering time and place, opponent, linked occurrences).
+        from_calendar: dict[str, dict[str, Any]] = {}
+        for link in urls:
+            row = self._calendar_rows.get(link)
+            if row is None or not row.get("start"):
+                continue
+            row_start = datetime.fromisoformat(f"{row['date']}T{row['start']}:00")
+            row_start = row_start.replace(tzinfo=tz)
+            parsed_link = _activity_from_link(link, self._team_slug)
+            edit_unavailable = bool(
+                parsed_link and self._edit_pages_unavailable[parsed_link[1]]
+            )
+            if edit_unavailable or not (
+                now - timedelta(days=1)
+                <= row_start
+                <= now + timedelta(days=EDIT_PAGE_NEAR_DAYS)
+            ):
+                from_calendar[link] = row
+        edit_urls = urls - from_calendar.keys()
+        report["from_calendar"] = len(from_calendar)
+
         # One series page covers every occurrence in its series, so skip links
         # whose id has already been seen as an occurrence.
         seen_ids: set[int] = set()
@@ -1518,15 +2225,45 @@ class SvenskalagWebClient:
         # "covered by series", so every occurrence link would be fetched.
         parsed_pages = {True: 0, False: 0}
         failed_pages = {True: 0, False: 0}
-        for url in sorted(urls):
+        calendar_fallbacks = 0
+        # Edit pages first, so their occurrences win over calendar rows.
+        for url in sorted(edit_urls) + sorted(from_calendar):
             parsed = _activity_from_link(url, self._team_slug)
             if parsed is None:
                 continue
             activity_id, is_game = parsed
+            if url in from_calendar and activity_id.isdigit():
+                if int(activity_id) not in seen_ids:
+                    await self._async_add_calendar_activity(
+                        from_calendar[url],
+                        url,
+                        int(activity_id),
+                        is_game,
+                        (start, end, now, tz),
+                        activities,
+                        report,
+                    )
+                    seen_ids.add(int(activity_id))
+                continue
+            fallback_row = self._calendar_rows.get(url)
             if (
                 parsed_pages[is_game] == 0
                 and failed_pages[is_game] >= MAX_UNREADABLE_PAGES
             ):
+                if fallback_row is not None and activity_id.isdigit():
+                    if int(activity_id) not in seen_ids:
+                        await self._async_add_calendar_activity(
+                            fallback_row,
+                            url,
+                            int(activity_id),
+                            is_game,
+                            (start, end, now, tz),
+                            activities,
+                            report,
+                        )
+                        seen_ids.add(int(activity_id))
+                        calendar_fallbacks += 1
+                    continue
                 report["activity_pages"].append(
                     {"id": activity_id, "skipped": "pages_unreadable"}
                 )
@@ -1561,7 +2298,32 @@ class SvenskalagWebClient:
             except SvenskalagError as err:
                 failed_pages[is_game] += 1
                 page_report.update(ok=False, reason=str(err))
-                _LOGGER.warning("Skipping activity %s: %s", activity_id, err)
+                if isinstance(err, EditPageNoAccess):
+                    # Certain after one page; don't try the rest.
+                    failed_pages[is_game] = max(
+                        failed_pages[is_game], MAX_UNREADABLE_PAGES
+                    )
+                if fallback_row is not None and activity_id.isdigit():
+                    # No edit page (often: no admin rights); the calendar row
+                    # still gives date, time, title and place.
+                    page_report["fallback"] = "calendar"
+                    _LOGGER.debug(
+                        "Activity %s from its calendar row: %s", activity_id, err
+                    )
+                    if int(activity_id) not in seen_ids:
+                        await self._async_add_calendar_activity(
+                            fallback_row,
+                            url,
+                            int(activity_id),
+                            is_game,
+                            (start, end, now, tz),
+                            activities,
+                            report,
+                        )
+                        seen_ids.add(int(activity_id))
+                        calendar_fallbacks += 1
+                else:
+                    _LOGGER.warning("Skipping activity %s: %s", activity_id, err)
                 continue
             parsed_pages[is_game] += 1
 
@@ -1607,11 +2369,51 @@ class SvenskalagWebClient:
                 else:
                     report["dropped"]["out_of_range"] += 1
 
-        # Forget pages whose links are gone from the calendar (past, deleted).
-        for stale in self._page_cache.keys() - urls:
-            del self._page_cache[stale]
+        # The calendar marks cancelled activities; edit pages don't.
+        for activity in activities:
+            row = self._calendar_rows.get(activity.get("webUrl") or "")
+            parsed_link = (
+                _activity_from_link(row["href"], self._team_slug) if row else None
+            )
+            if (
+                row
+                and row["cancelled"]
+                and parsed_link
+                and str(activity.get("id")) == parsed_link[0]
+            ):
+                activity["isCancelled"] = True
 
-        if not any(parsed_pages.values()) and any(failed_pages.values()):
+        # Forget pages no longer read: links gone from the calendar (past,
+        # deleted) or activities now built from their calendar row.
+        for stale in self._page_cache.keys() - edit_urls:
+            del self._page_cache[stale]
+        for stale_row in self._calendar_rows.keys() - urls:
+            del self._calendar_rows[stale_row]
+
+        for kind in (True, False):
+            if (
+                parsed_pages[kind] == 0
+                and failed_pages[kind] >= MAX_UNREADABLE_PAGES
+                and not self._edit_pages_unavailable[kind]
+            ):
+                self._edit_pages_unavailable[kind] = True
+                _LOGGER.info(
+                    "Edit pages for %s on team %s can't be read (no admin rights?); "
+                    "using the calendar and activity pages instead",
+                    "matches" if kind else "activities",
+                    self._team_slug,
+                )
+        report["edit_pages_unavailable"] = [
+            "matches" if kind else "activities"
+            for kind in (True, False)
+            if self._edit_pages_unavailable[kind]
+        ]
+        report["calendar_fallbacks"] = calendar_fallbacks
+        if (
+            not any(parsed_pages.values())
+            and any(failed_pages.values())
+            and not calendar_fallbacks
+        ):
             # Nothing readable at all: fail the update so entities keep their
             # last values instead of showing an empty calendar.
             raise SvenskalagError(
@@ -1648,6 +2450,72 @@ class SvenskalagWebClient:
                 breakdown.get("players") if breakdown else None
             )
 
+        # Each family member's own answer, from the activity page, for
+        # activities within MEMBER_REPLIES_DAYS; at most once a day each.
+        reply_ids: set[Any] = set()
+        for activity in activities:
+            starts = datetime.fromisoformat(activity["startsAt"])
+            if (
+                activity["isCancelled"]
+                or not activity.get("webUrl")
+                or starts < now
+                or starts > now + timedelta(days=MEMBER_REPLIES_DAYS)
+            ):
+                continue
+            reply_ids.add(activity["id"])
+            saved_replies = self._reply_cache.get(activity["id"])
+            if (
+                saved_replies is None
+                or now - saved_replies[0] >= MEMBER_REPLIES_MAX_AGE
+            ):
+                try:
+                    _, page = await self._fetch(activity["webUrl"])
+                except SvenskalagError as err:
+                    _LOGGER.debug("Activity page %s not read: %s", activity["id"], err)
+                    members = saved_replies[1] if saved_replies else []
+                else:
+                    members = _parse_member_replies(page)
+                    gathering = _parse_gathering(page)
+                    self._reply_cache[activity["id"]] = (now, members)
+                    self._gathering_cache[activity["id"]] = gathering
+                    self._counts_cache[activity["id"]] = _parse_activity_counts(page)
+            else:
+                members = saved_replies[1]
+            counts = self._counts_cache.get(activity["id"]) or {}
+            if activity.get("attendingCount") is None and "attending_members" in counts:
+                activity["attendingPlayers"] = counts["attending_members"]
+                activity["attendingLeaders"] = counts["attending_leaders"]
+                activity["attendingCount"] = (
+                    counts["attending_members"] + counts["attending_leaders"]
+                )
+            invitation = activity.get("invitation")
+            if (
+                isinstance(invitation, dict)
+                and invitation.get("recipients") is None
+                and "invited" in counts
+            ):
+                invitation["recipients"] = counts["invited"]
+            gathering = self._gathering_cache.get(activity["id"])
+            if gathering and not activity.get("gatheringAt"):
+                at, place = gathering
+                activity["gatheringAt"] = datetime.combine(
+                    starts.date(), at, tzinfo=starts.tzinfo
+                ).isoformat()
+                if place and not activity.get("gatheringLocation"):
+                    activity["gatheringLocation"] = place
+            # Counts only in the report; names stay out of logs and diagnostics.
+            report.setdefault("member_replies", {})[str(activity["id"])] = len(members)
+            activity["memberReplies"] = [
+                {"name": m["name"], "response": m["response"]} for m in members
+            ]
+        for stale_reply in self._reply_cache.keys() - reply_ids:
+            del self._reply_cache[stale_reply]
+        for stale_gathering in self._gathering_cache.keys() - reply_ids:
+            del self._gathering_cache[stale_gathering]
+        for stale_counts in self._counts_cache.keys() - reply_ids:
+            del self._counts_cache[stale_counts]
+        report["no_access"] = sorted(self._denied)
+
         for stale in self._presence_cache.keys() - seen_activity_ids:
             del self._presence_cache[stale]
         for stale_page in self._invite_cache.keys() - {
@@ -1661,13 +2529,15 @@ class SvenskalagWebClient:
         report["in_range"] = len(activities)
         report["finished"] = dt_util.now().isoformat()
         _LOGGER.debug(
-            "Fetched %d activities in range %s to %s",
+            "Fetched %d activities in range %s to %s (%d from calendar rows)",
             len(activities),
             start,
             end,
+            len(from_calendar),
         )
         return {
             "person": {"firstName": self._username, "lastName": ""},
             "activities": activities,
             "admin": admin,
+            "profile": self.team_profile,
         }

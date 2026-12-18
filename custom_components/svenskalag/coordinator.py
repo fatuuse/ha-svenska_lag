@@ -25,6 +25,12 @@ from .const import (
     DOMAIN,
     MISSING_INVITE_WINDOW_DAYS,
     PRE_START_REFRESH,
+    SPORT_SCOUTING,
+    TYPE_COMPETITION,
+    TYPE_MATCH,
+    TYPE_MEETING,
+    TYPE_TRAINING,
+    TeamKind,
 )
 from .membership import card_valid_until, current_period, parse_iso
 from .models import Activity
@@ -43,6 +49,10 @@ class SvenskalagData:
     next_activity: Activity | None = None
     next_training: Activity | None = None
     next_match: Activity | None = None
+    next_meeting: Activity | None = None
+    next_competition: Activity | None = None
+    sport: str | None = None
+    team_kind: TeamKind | None = None
     upcoming_count: int = 0
     needs_reply: list[Activity] = field(default_factory=list)
     missing_invites: list[Activity] = field(default_factory=list)
@@ -77,6 +87,7 @@ def _normalize(raw: dict[str, Any]) -> Activity:
         "cancelled": raw.get("isCancelled", False),
         "postponed": raw.get("isPostponed", False),
         "reply_deadline": _parse(raw.get("replyDeadline")),
+        "withdraw_deadline": _parse(raw.get("withdrawDeadline")),
         "attending": reply.get("attending"),
         "replied_at": _parse(reply.get("repliedAt")),
         "invited_at": _parse(invitation.get("invitedAt")),
@@ -91,7 +102,29 @@ def _normalize(raw: dict[str, Any]) -> Activity:
         "attending_count": raw.get("attendingCount"),
         "attending_leaders": raw.get("attendingLeaders"),
         "attending_players": raw.get("attendingPlayers"),
+        "member_replies": raw.get("memberReplies"),
     }
+
+
+def team_kind(profile: dict[str, Any] | None) -> TeamKind | None:
+    """Team sport if the calendar offers Matcher, scouting by sport, else individual.
+
+    None when the page gave neither (person key logins, unreadable pages).
+    """
+    if not profile:
+        return None
+    if TYPE_MATCH in (profile.get("eventTypes") or []):
+        return TeamKind.TEAM_SPORT
+    if (profile.get("sport") or "").casefold() == SPORT_SCOUTING:
+        return TeamKind.SCOUTING
+    return TeamKind.INDIVIDUAL_SPORT
+
+
+def _is_training(activity: Activity) -> bool:
+    """A training, or a non-match without a known type (older behaviour)."""
+    if activity["is_game"]:
+        return False
+    return activity["type_id"] in (None, TYPE_TRAINING)
 
 
 def next_refresh_delay(
@@ -210,11 +243,23 @@ class SvenskalagCoordinator(DataUpdateCoordinator[SvenskalagData]):
         """
         if self._page_store is None:
             return
+        api: Any = self.api
         saved = await self._page_store.async_load()
-        if saved:
-            self.api.import_page_cache(saved)  # type: ignore[attr-defined]
+        # Saved as {"pages": …, "cookies": […]}; older versions saved the pages alone.
+        if saved and isinstance(saved.get("pages"), dict):
+            pages = saved["pages"]
+            api.import_session(saved.get("cookies") or [])
         else:
-            self.api.defer_far_pages = True  # type: ignore[attr-defined]
+            pages = saved or {}
+        if pages:
+            api.import_page_cache(pages)
+        else:
+            api.defer_far_pages = True
+
+    def _stored_web_data(self) -> dict[str, Any]:
+        """What is kept in .storage between restarts: pages and login cookies."""
+        api: Any = self.api
+        return {"pages": api.export_page_cache(), "cookies": api.export_session()}
 
     async def _async_update_data(self) -> SvenskalagData:
         today = dt_util.now().date()
@@ -244,7 +289,7 @@ class SvenskalagCoordinator(DataUpdateCoordinator[SvenskalagData]):
             if api.pages_deferred:
                 self.update_interval = min(self.update_interval, DEFERRED_PAGES_DELAY)
             api.defer_far_pages = False
-            self._page_store.async_delay_save(api.export_page_cache, 60)
+            self._page_store.async_delay_save(self._stored_web_data, 60)
         _LOGGER.debug(
             "Update done: %d activities, %d upcoming, %d need reply, next update in %s",
             len(data.activities),
@@ -350,8 +395,21 @@ class SvenskalagCoordinator(DataUpdateCoordinator[SvenskalagData]):
             team_id=team_id,
             activities=activities,
             next_activity=upcoming[0] if upcoming else None,
-            next_training=next((a for a in upcoming if not a["is_game"]), None),
+            next_training=next((a for a in upcoming if _is_training(a)), None),
             next_match=next((a for a in upcoming if a["is_game"]), None),
+            next_meeting=next(
+                (a for a in upcoming if a["type_id"] == TYPE_MEETING), None
+            ),
+            next_competition=next(
+                (
+                    a
+                    for a in upcoming
+                    if a["type_id"] == TYPE_COMPETITION and not a["is_game"]
+                ),
+                None,
+            ),
+            sport=(raw.get("profile") or {}).get("sport"),
+            team_kind=team_kind(raw.get("profile")),
             upcoming_count=len(upcoming),
             needs_reply=needs_reply,
             missing_invites=missing_invites,

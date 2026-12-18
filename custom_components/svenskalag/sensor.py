@@ -5,7 +5,7 @@ from __future__ import annotations
 from collections.abc import Callable
 from dataclasses import dataclass
 from datetime import datetime
-from typing import Any
+from typing import Any, Final
 
 from homeassistant.components.sensor import (
     SensorDeviceClass,
@@ -15,9 +15,10 @@ from homeassistant.components.sensor import (
 )
 from homeassistant.config_entries import ConfigEntry
 from homeassistant.core import HomeAssistant
+from homeassistant.helpers import entity_registry as er
 from homeassistant.helpers.entity_platform import AddEntitiesCallback
 
-from .const import DAYS_AHEAD
+from .const import DAYS_AHEAD, DOMAIN, TeamKind
 from .coordinator import SvenskalagCoordinator, SvenskalagData
 from .entity import SvenskalagEntity, activity_attributes
 from .models import Activity
@@ -34,14 +35,28 @@ class SvenskalagSensorDescription(SensorEntityDescription):
     used by every sensor except MembershipDateSensor, which reads a plain
     datetime value via value_fn instead. field reads one precomputed field
     off the picked activity, or off the admin dict for the admin number
-    sensors. mode distinguishes the two invitation sensors that share a pick
-    function.
+    sensors.
     """
 
     pick: PickActivity | None = None
     value_fn: PickValue | None = None
     field: str | None = None
-    mode: str | None = None
+    # Team kinds the sensor is enabled for by default; None means always.
+    enabled_for: frozenset[TeamKind] | None = None
+    # Default when the team kind is unknown (person key logins, unread pages).
+    enabled_when_unknown: bool = True
+
+    def enabled_by_default(self, kind: TeamKind | None) -> bool:
+        """Whether a new sensor starts enabled for this kind of team."""
+        if self.enabled_for is None:
+            return True
+        if kind is None:
+            return self.enabled_when_unknown
+        return kind in self.enabled_for
+
+
+_SPORTS: Final = frozenset({TeamKind.TEAM_SPORT, TeamKind.INDIVIDUAL_SPORT})
+_TEAM_SPORT: Final = frozenset({TeamKind.TEAM_SPORT})
 
 
 NEXT_ACTIVITY = SvenskalagSensorDescription(
@@ -59,41 +74,47 @@ NEXT_TRAINING_ATTENDANCE = SvenskalagSensorDescription(
     translation_key="next_training_attendance",
     state_class=SensorStateClass.MEASUREMENT,
     pick=lambda d: d.next_training,
+    enabled_for=_SPORTS,
 )
 NEXT_MATCH_ATTENDANCE = SvenskalagSensorDescription(
     key="next_match_attendance",
     translation_key="next_match_attendance",
     state_class=SensorStateClass.MEASUREMENT,
     pick=lambda d: d.next_match,
+    enabled_for=_TEAM_SPORT,
 )
 NEXT_TRAINING_INVITED = SvenskalagSensorDescription(
     key="next_training_invited",
     translation_key="next_training_invited",
     state_class=SensorStateClass.MEASUREMENT,
     pick=lambda d: d.next_training,
-    mode="invited",
-)
-NEXT_TRAINING_NOT_ATTENDING = SvenskalagSensorDescription(
-    key="next_training_not_attending",
-    translation_key="next_training_not_attending",
-    state_class=SensorStateClass.MEASUREMENT,
-    pick=lambda d: d.next_training,
-    mode="not_attending",
+    enabled_for=_SPORTS,
 )
 NEXT_MATCH_INVITED = SvenskalagSensorDescription(
     key="next_match_invited",
     translation_key="next_match_invited",
     state_class=SensorStateClass.MEASUREMENT,
     pick=lambda d: d.next_match,
-    mode="invited",
+    enabled_for=_TEAM_SPORT,
 )
-NEXT_MATCH_NOT_ATTENDING = SvenskalagSensorDescription(
-    key="next_match_not_attending",
-    translation_key="next_match_not_attending",
-    state_class=SensorStateClass.MEASUREMENT,
-    pick=lambda d: d.next_match,
-    mode="not_attending",
+NEXT_MEETING = SvenskalagSensorDescription(
+    key="next_meeting",
+    translation_key="next_meeting",
+    device_class=SensorDeviceClass.TIMESTAMP,
+    pick=lambda d: d.next_meeting,
+    enabled_for=frozenset({TeamKind.SCOUTING}),
+    enabled_when_unknown=False,
 )
+NEXT_COMPETITION = SvenskalagSensorDescription(
+    key="next_competition",
+    translation_key="next_competition",
+    device_class=SensorDeviceClass.TIMESTAMP,
+    pick=lambda d: d.next_competition,
+    enabled_for=frozenset({TeamKind.INDIVIDUAL_SPORT}),
+    enabled_when_unknown=False,
+)
+# Removed in 0.3.2; "not_attending" is an attribute of the invited sensors now.
+REMOVED_SENSOR_KEYS: Final = ("next_training_not_attending", "next_match_not_attending")
 UNANSWERED_INVITATIONS = SvenskalagSensorDescription(
     key="unanswered_invitations",
     translation_key="unanswered_invitations",
@@ -139,16 +160,23 @@ async def async_setup_entry(
     entry: ConfigEntry,
     async_add_entities: AddEntitiesCallback,
 ) -> None:
+    registry = er.async_get(hass)
     for subentry_id, coordinator in entry.runtime_data.items():
+        # Drop sensors from older versions so they don't linger as unavailable.
+        for key in REMOVED_SENSOR_KEYS:
+            if entity_id := registry.async_get_entity_id(
+                "sensor", DOMAIN, f"{coordinator.stats_key}_{key}"
+            ):
+                registry.async_remove(entity_id)
         entities: list[SensorEntity] = [
             NextActivitySensor(coordinator, NEXT_ACTIVITY),
             UpcomingCountSensor(coordinator, UPCOMING_COUNT),
             NextAttendanceSensor(coordinator, NEXT_TRAINING_ATTENDANCE),
             NextAttendanceSensor(coordinator, NEXT_MATCH_ATTENDANCE),
             NextInvitationSensor(coordinator, NEXT_TRAINING_INVITED),
-            NextInvitationSensor(coordinator, NEXT_TRAINING_NOT_ATTENDING),
             NextInvitationSensor(coordinator, NEXT_MATCH_INVITED),
-            NextInvitationSensor(coordinator, NEXT_MATCH_NOT_ATTENDING),
+            NextOfTypeSensor(coordinator, NEXT_MEETING),
+            NextOfTypeSensor(coordinator, NEXT_COMPETITION),
         ]
         if coordinator.api.supports_replies:
             entities.append(
@@ -185,6 +213,28 @@ class NextActivitySensor(SvenskalagEntity, SensorEntity):
     def extra_state_attributes(self) -> dict[str, Any] | None:
         nxt = self.coordinator.data.next_activity
         return activity_attributes(nxt) if nxt else None
+
+
+class NextOfTypeSensor(SvenskalagEntity, SensorEntity):
+    """Start of the next meeting or competition, with details as attributes."""
+
+    entity_description: SvenskalagSensorDescription
+
+    @property
+    def _activity(self) -> Activity | None:
+        pick = self.entity_description.pick
+        assert pick is not None
+        return pick(self.coordinator.data)
+
+    @property
+    def native_value(self) -> datetime | None:
+        activity = self._activity
+        return activity["start"] if activity else None
+
+    @property
+    def extra_state_attributes(self) -> dict[str, Any] | None:
+        activity = self._activity
+        return activity_attributes(activity) if activity else None
 
 
 class UpcomingCountSensor(SvenskalagEntity, SensorEntity):
@@ -251,11 +301,19 @@ class MembershipDateSensor(SvenskalagEntity, SensorEntity):
         return {"period": name} if name else None
 
 
-class NextInvitationSensor(SvenskalagEntity, SensorEntity):
-    """Invited count, or people invited but not yet attending, for the next training or match.
+def _not_attending(activity: Activity) -> int | None:
+    """Invited minus the yes answers, or None when either is unknown."""
+    invited, attending = activity["recipients"], activity["attending_count"]
+    if invited is None or attending is None:
+        return None
+    return max(invited - attending, 0)
 
-    "not_attending" is invited minus the yes answers. The page only lists yes answers,
-    so people who answered no are included in this number.
+
+class NextInvitationSensor(SvenskalagEntity, SensorEntity):
+    """Invited count for the next training or match.
+
+    The not_attending attribute is invited minus the yes answers. The page only
+    lists yes answers, so people who answered no are included in it.
     """
 
     entity_description: SvenskalagSensorDescription
@@ -269,14 +327,7 @@ class NextInvitationSensor(SvenskalagEntity, SensorEntity):
     @property
     def native_value(self) -> int | None:
         activity = self._activity
-        if not activity:
-            return None
-        if self.entity_description.mode == "invited":
-            return activity["recipients"]
-        invited, attending = activity["recipients"], activity["attending_count"]
-        if invited is None or attending is None:
-            return None
-        return max(invited - attending, 0)
+        return activity["recipients"] if activity else None
 
     @property
     def extra_state_attributes(self) -> dict[str, Any] | None:
@@ -291,6 +342,7 @@ class NextInvitationSensor(SvenskalagEntity, SensorEntity):
             else None,
             "invited": activity["recipients"],
             "attending": activity["attending_count"],
+            "not_attending": _not_attending(activity),
         }
 
 
@@ -312,6 +364,9 @@ class UnansweredInvitationsSensor(SvenskalagEntity, SensorEntity):
                     "start": a["start"].isoformat() if a["start"] else None,
                     "reply_deadline": a["reply_deadline"].isoformat()
                     if a["reply_deadline"]
+                    else None,
+                    "withdraw_deadline": a["withdraw_deadline"].isoformat()
+                    if a["withdraw_deadline"]
                     else None,
                     "reply_url": a["reply_url"],
                 }
