@@ -137,6 +137,33 @@ def test_refresh_points_are_an_hour_before_start_and_end():
     assert POINTS == [START - timedelta(hours=1), START, END]
 
 
+# --- person key API fields -----------------------------------------------------
+
+
+def test_withdraw_deadline_is_read_from_the_api():
+    raw = {
+        "id": 1,
+        "title": "Träning",
+        "startsAt": "2027-01-10T17:00:00+01:00",
+        "endsAt": "2027-01-10T18:00:00+01:00",
+        "replyDeadline": "2027-01-10T12:00:00+01:00",
+        "withdrawDeadline": "2027-01-09T23:59:00+01:00",
+    }
+    original = co.dt_util.parse_datetime
+    co.dt_util.parse_datetime = datetime.fromisoformat  # the stub returns None
+    try:
+        activity = co._normalize(raw)
+    finally:
+        co.dt_util.parse_datetime = original
+    assert activity["withdraw_deadline"] is not None
+    assert activity["withdraw_deadline"].isoformat().startswith("2027-01-09T23:59")
+
+
+def test_missing_withdraw_deadline_is_none():
+    activity = co._normalize({"id": 2, "startsAt": "2027-01-10T17:00:00+01:00"})
+    assert activity["withdraw_deadline"] is None
+
+
 # --- edit page cache ---------------------------------------------------------
 
 
@@ -236,6 +263,21 @@ def test_failed_fetch_is_not_shared():
     b = _InvitesClient("lag-b", shared, fetches)
     assert _run_invites(a, b) == [None, {"Till mig": 2}]
     assert len(fetches) == 2
+
+
+def test_past_page_is_reused_for_a_week_not_refetched_daily():
+    # A December activity that already happened, still on this month's calendar.
+    client = _client()
+    client._page_cache["u"] = (NOW - timedelta(days=2), {}, _schedules(-10))
+    assert client._cached_page("u", NOW, UTC) is not None
+    client._page_cache["u"] = (NOW - timedelta(days=7), {}, _schedules(-10))
+    assert client._cached_page("u", NOW, UTC) is None
+
+
+def test_activity_from_today_is_still_near():
+    client = _client()
+    client._page_cache["u"] = (NOW - timedelta(days=1), {}, _schedules(-0.2))
+    assert client._cached_page("u", NOW, UTC) is None
 
 
 if __name__ == "__main__":
