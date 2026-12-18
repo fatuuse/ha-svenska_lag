@@ -64,6 +64,8 @@ STEP_TEAM_SCHEMA = vol.Schema(
 STEP_PASSWORD_SCHEMA = vol.Schema({vol.Required(CONF_PASSWORD): str})
 
 CONF_CLUB: Final = "club"
+# hassfest rejects URLs in translation strings, so the example is a placeholder.
+EXAMPLE_DOMAIN: Final = "www.klubben.se"
 CLUB_HOST: Final = "www.svenskalag.se"
 
 
@@ -280,6 +282,7 @@ class SvenskalagConfigFlow(
                 {k: v for k, v in (user_input or {}).items() if k != CONF_PASSWORD},
             ),
             errors=errors,
+            description_placeholders={"example_domain": EXAMPLE_DOMAIN},
         )
 
     async def async_step_club(
