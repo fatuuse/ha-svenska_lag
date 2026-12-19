@@ -152,6 +152,8 @@ TEAM_STATS = SvenskalagSensorDescription(
     key="team_stats",
     translation_key="team_stats",
     state_class=SensorStateClass.MEASUREMENT,
+    # Series points only exist for team sports.
+    enabled_for=_TEAM_SPORT,
 )
 
 

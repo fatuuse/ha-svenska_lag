@@ -25,7 +25,7 @@ Med användarnamn och lösenord läses lagets idrott och kalenderns typfilter av
 | Scoutkår | Idrotten är *Scouting* | Nästa möte |
 | Övriga idrotter (friidrott, golf, orientering …) | Inget av ovan | Träning och Nästa tävling |
 
-Övriga sensorer finns kvar men är avstängda och kan slås på under entiteten. Med personnyckel, eller om sidan inte gick att läsa, är träning och match på som tidigare. Regeln gäller bara när sensorn skapas: redan befintliga sensorer behåller sitt läge.
+Poäng (aktuell säsong) är bara på för lagidrott, och statistiksidan hämtas bara för lagidrott. Övriga sensorer finns kvar men är avstängda och kan slås på under entiteten. Med personnyckel, eller om sidan inte gick att läsa, är träning och match på som tidigare. Regeln gäller bara när sensorn skapas: redan befintliga sensorer behåller sitt läge.
 
 Träningssensorerna räknar bara aktiviteter av typen Träningar, plus aktiviteter utan känd typ. Möten och tävlingar räknas inte längre som träning.
 
@@ -72,6 +72,7 @@ Med personnyckel får aktiviteterna även attributet `withdraw_deadline` (sista 
 - Medlemslistor (`/members`) och inställningar för medlemsperioder ingår inte. De kräver andra nycklar och riktar sig till föreningsadministratörer.
 - Om nyckeln återkallas visas en omautentiseringsförfrågan i Home Assistant.
 - Senaste nyheten och Poäng (aktuell säsong) kräver inloggning med användarnamn och lösenord – de finns inte med en personnyckel.
+- Stänger du av Senaste nyheten eller Poäng (aktuell säsong) hämtas inte nyhets- respektive statistiksidan. Slår du på sensorn igen laddas integrationen om och sidan hämtas igen.
 
 ## Exempel: automation
 

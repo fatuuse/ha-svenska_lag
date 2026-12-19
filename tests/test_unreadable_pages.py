@@ -137,7 +137,7 @@ class _RootOnly(_FakeClient):
             return url, _ROOT_PAGE.replace("{id}", ident)
         return url, BROKEN_PAGE
 
-    async def _async_invite_info(self, activity_id):
+    async def _async_invite_info(self, activity_id, is_game=False):
         return {}
 
     async def _async_fetch_admin(self, *args, **kwargs):
@@ -358,7 +358,7 @@ def test_one_bad_page_among_readable_ones_is_just_skipped():
                 return url, ""
             return url, good.replace("{id}", ident)
 
-        async def _async_invite_info(self, activity_id):
+        async def _async_invite_info(self, activity_id, is_game=False):
             return {}
 
         async def _async_fetch_admin(self, *args, **kwargs):

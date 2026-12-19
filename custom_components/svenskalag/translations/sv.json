@@ -11,7 +11,7 @@
       },
       "credentials": {
         "title": "Logga in med användarnamn och lösenord",
-        "description": "Ange klubbens sajtadress (till exempel {example_domain}), eller föreningens namn för att söka fram den. Lägg till lag efteråt, under integrationens inställningar.",
+        "description": "Ange klubbens sajtadress (till exempel {example_domain}), eller föreningens namn för att söka fram den. I nästa steg väljer du lag. Fler lag lägger du till under integrationen efteråt.",
         "data": {
           "domain": "Sajtens adress eller föreningens namn",
           "username": "Användarnamn",
@@ -35,13 +35,13 @@
       },
       "team": {
         "title": "Lägg till första laget",
-        "description": "Välj laget i listan, eller skriv lagets slug från adressen, till exempel ingaroif-innebandy-innebandyp2015. Dolda lagsidor finns inte i listan. Inloggningen kontrolleras mot laget.",
+        "description": "Välj laget i listan, eller skriv lagets slug från adressen, till exempel exempelklubb-fotboll-fotbollf2016. Dolda lagsidor finns inte i listan. Inloggningen kontrolleras mot laget.",
         "data": {
           "team_slug": "Lagets slug",
           "team_name": "Visningsnamn (valfritt)"
         },
         "data_description": {
-          "team_name": "Visas i stället för sluggen i Home Assistant. Lämna tomt för ett namn som gissas från sluggen, till exempel \"Innebandy P2015\" från \"ingaroif-innebandy-innebandyp2015\"."
+          "team_name": "Visas i stället för sluggen i Home Assistant. Lämna tomt för ett namn som gissas från sluggen, till exempel \"Fotboll F2016\" från \"exempelklubb-fotboll-fotbollf2016\"."
         }
       },
       "club": {
@@ -71,13 +71,13 @@
       "step": {
         "user": {
           "title": "Lägg till lag",
-          "description": "Välj laget i listan, eller skriv lagets slug från adressen, till exempel ingaroif-innebandy-innebandyp2015.",
+          "description": "Välj laget i listan, eller skriv lagets slug från adressen, till exempel exempelklubb-fotboll-fotbollf2016.",
           "data": {
             "team_slug": "Lagets slug",
             "team_name": "Visningsnamn (valfritt)"
           },
           "data_description": {
-            "team_name": "Visas i stället för sluggen i Home Assistant. Lämna tomt för ett namn som gissas från sluggen, till exempel \"Innebandy P2015\" från \"ingaroif-innebandy-innebandyp2015\"."
+            "team_name": "Visas i stället för sluggen i Home Assistant. Lämna tomt för ett namn som gissas från sluggen, till exempel \"Fotboll F2016\" från \"exempelklubb-fotboll-fotbollf2016\"."
           }
         }
       },

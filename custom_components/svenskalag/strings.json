@@ -11,7 +11,7 @@
       },
       "credentials": {
         "title": "Log in with username and password",
-        "description": "Enter the club's site address (for example {example_domain}), or the club's name to search for it. Add teams afterwards, under the integration's settings.",
+        "description": "Enter the club's site address (for example {example_domain}), or the club's name to search for it. You choose the team in the next step. Add more teams under the integration afterwards.",
         "data": {
           "domain": "Site address or club name",
           "username": "Username",
@@ -35,13 +35,13 @@
       },
       "team": {
         "title": "Add first team",
-        "description": "Pick the team from the list, or type its slug from the address, for example ingaroif-innebandy-innebandyp2015. Hidden team pages are not in the list. The login is checked against this team.",
+        "description": "Pick the team from the list, or type its slug from the address, for example exempelklubb-fotboll-fotbollf2016. Hidden team pages are not in the list. The login is checked against this team.",
         "data": {
           "team_slug": "Team slug",
           "team_name": "Display name (optional)"
         },
         "data_description": {
-          "team_name": "Shown instead of the slug in Home Assistant. Leave empty for a name guessed from the slug, for example \"Innebandy P2015\" from \"ingaroif-innebandy-innebandyp2015\"."
+          "team_name": "Shown instead of the slug in Home Assistant. Leave empty for a name guessed from the slug, for example \"Fotboll F2016\" from \"exempelklubb-fotboll-fotbollf2016\"."
         }
       },
       "club": {
@@ -71,13 +71,13 @@
       "step": {
         "user": {
           "title": "Add team",
-          "description": "Pick the team from the list, or type its slug from the address, for example ingaroif-innebandy-innebandyp2015.",
+          "description": "Pick the team from the list, or type its slug from the address, for example exempelklubb-fotboll-fotbollf2016.",
           "data": {
             "team_slug": "Team slug",
             "team_name": "Display name (optional)"
           },
           "data_description": {
-            "team_name": "Shown instead of the slug in Home Assistant. Leave empty for a name guessed from the slug, for example \"Innebandy P2015\" from \"ingaroif-innebandy-innebandyp2015\"."
+            "team_name": "Shown instead of the slug in Home Assistant. Leave empty for a name guessed from the slug, for example \"Fotboll F2016\" from \"exempelklubb-fotboll-fotbollf2016\"."
           }
         }
       },
