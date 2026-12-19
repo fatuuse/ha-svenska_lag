@@ -211,6 +211,19 @@ class SvenskalagCoordinator(DataUpdateCoordinator[SvenskalagData]):
             timedelta(hours=self._configured_hours(self.config_entry)),
         )
 
+    def _sensor_disabled(self, key: str) -> bool:
+        """Whether this team's sensor exists and the user has turned it off.
+
+        False before the sensor is registered (first setup), so its first
+        value is fetched. Turning it back on reloads the entry.
+        """
+        registry = er.async_get(self.hass)
+        entity_id = registry.async_get_entity_id(
+            "sensor", DOMAIN, f"{self.stats_key}_{key}"
+        )
+        entry = registry.async_get(entity_id) if entity_id else None
+        return entry is not None and entry.disabled_by is not None
+
     def _sms_sensor_enabled(self) -> bool:
         """Whether this team's "SMS kvar" sensor exists and is enabled."""
         registry = er.async_get(self.hass)
@@ -281,8 +294,15 @@ class SvenskalagCoordinator(DataUpdateCoordinator[SvenskalagData]):
             data.membership_period_end,
             data.card_valid_until,
         ) = await self._async_fetch_membership()
-        data.latest_news = await self._async_fetch_news()
-        data.team_stats = await self._async_fetch_team_stats()
+        # Pages that only feed one sensor are skipped while it is turned off.
+        if not self._sensor_disabled("latest_news"):
+            data.latest_news = await self._async_fetch_news()
+        # Series points only exist for team sports; skip the page for others.
+        if data.team_kind in (
+            None,
+            TeamKind.TEAM_SPORT,
+        ) and not self._sensor_disabled("team_stats"):
+            data.team_stats = await self._async_fetch_team_stats()
         self.update_interval = self._next_interval(data.activities)
         if self._page_store is not None:
             api: Any = self.api
@@ -291,10 +311,13 @@ class SvenskalagCoordinator(DataUpdateCoordinator[SvenskalagData]):
             api.defer_far_pages = False
             self._page_store.async_delay_save(self._stored_web_data, 60)
         _LOGGER.debug(
-            "Update done: %d activities, %d upcoming, %d need reply, next update in %s",
+            "Update done: %d activities, %d upcoming, %d need reply, "
+            "team kind %s (sport %s), next update in %s",
             len(data.activities),
             data.upcoming_count,
             len(data.needs_reply),
+            data.team_kind or "unknown",
+            data.sport or "unknown",
             self.update_interval,
         )
 

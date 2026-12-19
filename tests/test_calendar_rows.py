@@ -150,7 +150,7 @@ class _Client(wc.SvenskalagWebClient):
             return url, EDIT_PAGE
         return url, ""
 
-    async def _async_invite_info(self, activity_id):
+    async def _async_invite_info(self, activity_id, is_game=False):
         return {}
 
     async def _async_fetch_admin(self, *args, **kwargs):
@@ -474,6 +474,7 @@ class _ParentNoAdmin(_Parent):
     # Use the real presence/invite readers (the base test client stubs them).
     _async_attendance = wc.SvenskalagWebClient._async_attendance
     _async_invite_info = wc.SvenskalagWebClient._async_invite_info
+    _async_fetch_invite_info = wc.SvenskalagWebClient._async_fetch_invite_info
 
 
 def test_closed_presence_and_invites_use_activity_page_counts_and_stop_asking():
@@ -489,6 +490,62 @@ def test_closed_presence_and_invites_use_activity_page_counts_and_stop_asking():
     wc.dt_util.now = lambda: later
     asyncio.run(client.async_get_my_activities(date(2026, 12, 11), date(2027, 6, 2)))
     assert client.presence_tries == tries  # not asked again
+
+
+INVITES_JSON = (
+    '{"activities":[{"id":800001,"inviteRows":[{"isSent":true,"isReminder":false,'
+    '"date":"2026-12-09T20:00:00","sentToAmount":14}]},'
+    '{"id":800002,"inviteRows":[]}]}'
+)
+
+
+class _InviteCounter(_Client):
+    def __init__(self) -> None:
+        super().__init__()
+        self.invite_urls: list[str] = []
+
+    async def _fetch(self, url, post_data=None):
+        if "/schedules/invites/" in url:
+            self.invite_urls.append(url)
+            return url, INVITES_JSON
+        return await super()._fetch(url, post_data)
+
+    _async_invite_info = wc.SvenskalagWebClient._async_invite_info
+    _async_fetch_invite_info = wc.SvenskalagWebClient._async_fetch_invite_info
+
+
+def test_invites_are_read_once_per_kind_per_update():
+    client = _InviteCounter()
+    client._invite_round = {}
+
+    async def ask() -> list[dict]:
+        return [
+            await client._async_invite_info("800001", False),
+            await client._async_invite_info("800002", False),
+            await client._async_invite_info("900001", True),
+            await client._async_invite_info("900002", True),
+        ]
+
+    answers = asyncio.run(ask())
+    assert len(client.invite_urls) == 2
+    assert answers[0] is answers[1]
+    assert answers[0][800001]["recipients"] == 14
+    assert answers[0][800002]["invitedAt"] is None
+    assert set(answers[0]) == {800001, 800002}
+
+
+def test_invites_are_read_again_on_the_next_update():
+    client = _InviteCounter()
+    near = _run(client)[800001]
+    # Two trainings and a match in the window: one request per kind.
+    ids = [url.rsplit("=", 1)[-1] for url in client.invite_urls]
+    assert len(ids) == 2
+    assert sum(i.startswith("8") for i in ids) == 1
+    assert sum(i.startswith("9") for i in ids) == 1
+    assert near["invitation"]["recipients"] == 14
+    client._invite_cache.clear()
+    _run(client)
+    assert len(client.invite_urls) == 4
 
 
 def test_type_is_found_inside_a_title_word():

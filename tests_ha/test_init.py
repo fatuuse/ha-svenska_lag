@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from unittest.mock import AsyncMock
+from unittest.mock import AsyncMock, patch
 
 import pytest
 from homeassistant.components.recorder import get_instance
@@ -112,23 +112,87 @@ async def test_statistics_are_written(
 # --- Username and password ----------------------------------------------------
 
 
+async def test_disabled_news_sensor_skips_the_news_page(
+    hass: HomeAssistant,
+    mock_web_client: AsyncMock,
+    web_entry: MockConfigEntry,
+) -> None:
+    await _setup(hass, web_entry)
+    (subentry_id,) = web_entry.subentries
+    registry = er.async_get(hass)
+    entity_id = registry.async_get_entity_id(
+        "sensor", DOMAIN, f"{subentry_id}_latest_news"
+    )
+    assert entity_id is not None
+    registry.async_update_entity(entity_id, disabled_by=er.RegistryEntryDisabler.USER)
+    await hass.config_entries.async_reload(web_entry.entry_id)
+    await hass.async_block_till_done()
+    with patch(
+        "custom_components.svenskalag.web_client.SvenskalagWebClient.async_get_latest_news",
+        new_callable=AsyncMock,
+        return_value=None,
+    ) as news:
+        coordinator = web_entry.runtime_data[subentry_id]
+        await coordinator.async_refresh()
+    assert not news.called
+
+
+@pytest.mark.parametrize(
+    ("sport", "event_types", "fetched"),
+    [
+        ("Innebandy", [1, 2, 5, 7], True),
+        ("Scouting", [1, 2, 5], False),
+        ("Friidrott", [1, 2, 5], False),
+    ],
+)
+async def test_stats_page_only_for_team_sports(
+    hass: HomeAssistant,
+    mock_web_client: AsyncMock,
+    web_entry: MockConfigEntry,
+    sport: str,
+    event_types: list[int],
+    fetched: bool,
+) -> None:
+    mock_web_client.side_effect = lambda *args, **kwargs: {
+        **raw_activities(),
+        "profile": {"sport": sport, "eventTypes": event_types},
+    }
+    with patch(
+        "custom_components.svenskalag.web_client.SvenskalagWebClient.async_get_team_stats",
+        new_callable=AsyncMock,
+        return_value=None,
+    ) as stats:
+        await _setup(hass, web_entry)
+    assert stats.called is fetched
+
+
 @pytest.mark.parametrize(
     ("profile", "enabled", "disabled"),
     [
         (
             {"sport": "Innebandy", "eventTypes": [1, 2, 5, 6, 7]},
-            ["next_training_attendance", "next_match_attendance"],
+            ["next_training_attendance", "next_match_attendance", "team_stats"],
             ["next_meeting", "next_competition"],
         ),
         (
             {"sport": "Friidrott", "eventTypes": [1, 2, 5]},
             ["next_training_attendance", "next_competition"],
-            ["next_match_attendance", "next_match_invited", "next_meeting"],
+            [
+                "next_match_attendance",
+                "next_match_invited",
+                "next_meeting",
+                "team_stats",
+            ],
         ),
         (
             {"sport": "Scouting", "eventTypes": [1, 2, 5]},
             ["next_meeting"],
-            ["next_training_attendance", "next_match_attendance", "next_competition"],
+            [
+                "next_training_attendance",
+                "next_match_attendance",
+                "next_competition",
+                "team_stats",
+            ],
         ),
         (
             None,

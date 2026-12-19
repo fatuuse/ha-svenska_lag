@@ -94,10 +94,10 @@ def _default_team_name(slug: str) -> str:
     """A readable default name derived from the team slug.
 
     Svenskalag slugs are typically "<club>-<sport>-<sport><code>", for
-    example "ingaroif-innebandy-innebandyp2015". The last segment repeats an
+    example "exempelklubb-fotboll-fotbollf2016". The last segment repeats an
     earlier segment (the sport) as a prefix, followed by a short team code
-    such as "p2015". Stripping that shared prefix gives a readable name like
-    "Innebandy P2015". Slugs that don't follow this pattern fall back to a
+    such as "f2016". Stripping that shared prefix gives a readable name like
+    "Fotboll F2016". Slugs that don't follow this pattern fall back to a
     plain capitalized form of the last segment.
     """
     parts = [part for part in slug.split("-") if part]
@@ -171,6 +171,22 @@ async def _async_fetch_club_teams(
         return await client.async_get_club_teams()
     finally:
         await session.close()
+
+
+def _running_client(entry: ConfigEntry) -> SvenskalagWebClient | None:
+    """A logged-in client of a team already set up under this login, if any.
+
+    Login is per club, so any of the login's teams can read the club's team
+    list without logging in again.
+    """
+    coordinators = getattr(entry, "runtime_data", None)
+    if not isinstance(coordinators, dict):
+        return None
+    for coordinator in coordinators.values():
+        api = getattr(coordinator, "api", None)
+        if isinstance(api, SvenskalagWebClient) and api.logged_in:
+            return api
+    return None
 
 
 async def _async_fetch_public_club_teams(domain: str) -> list[dict[str, Any]] | None:
@@ -459,8 +475,11 @@ class SvenskalagTeamSubentryFlow(ConfigSubentryFlow):
             return self._available_teams_cache
 
         teams: list[dict[str, Any]] = []
+        fetched: list[dict[str, Any]] | None = None
+        if (client := _running_client(entry)) is not None:
+            fetched = await client.async_get_club_teams()
         login_team = next(iter(existing_slugs), None)
-        if login_team is not None:
+        if not fetched and login_team is not None:
             try:
                 fetched = await _async_fetch_club_teams(
                     entry.data[CONF_DOMAIN],
@@ -470,8 +489,8 @@ class SvenskalagTeamSubentryFlow(ConfigSubentryFlow):
                 )
             except SvenskalagError:
                 fetched = None
-            if fetched:
-                teams = [t for t in fetched if t["slug"] not in existing_slugs]
+        if fetched:
+            teams = [t for t in fetched if t["slug"] not in existing_slugs]
 
         self._available_teams_cache = teams
         return teams

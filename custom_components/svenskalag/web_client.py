@@ -1398,6 +1398,10 @@ class SvenskalagWebClient:
         # Last invite rows per edit page id and attendance per occurrence id,
         # with when they were read. See DETAIL_MAX_AGE and _is_due.
         self._invite_cache: dict[str, tuple[datetime, dict[int, dict[str, Any]]]] = {}
+        # The invites API ignores scheduleId and lists every upcoming activity
+        # of one kind (matches, or everything else), so one read per kind per
+        # update is enough.
+        self._invite_round: dict[bool, dict[int, dict[str, Any]]] = {}
         self._presence_cache: dict[
             Any, tuple[datetime, int | None, dict[str, Any] | None]
         ] = {}
@@ -1728,7 +1732,7 @@ class SvenskalagWebClient:
             if _is_due(
                 saved[0] if saved else None, now, _schedule_points([schedule], tz)
             ):
-                invite_info = await self._async_invite_info(key)
+                invite_info = await self._async_invite_info(key, is_game)
                 self._invite_cache[key] = (now, invite_info)
             else:
                 invite_info = saved[1] if saved else {}
@@ -1797,8 +1801,23 @@ class SvenskalagWebClient:
             self._use_root_edit_pages[is_game] = not root
             return result
 
-    async def _async_invite_info(self, schedule_id: str) -> dict[int, dict[str, Any]]:
-        """Read invite rows for every occurrence in a series. One request per series."""
+    async def _async_invite_info(
+        self, schedule_id: str, is_game: bool
+    ) -> dict[int, dict[str, Any]]:
+        """Invite rows for every upcoming activity of this kind, keyed by occurrence id.
+
+        The answer is the same whichever scheduleId is asked for, as long as
+        the kind (match or not) is the same, so it is read once per update.
+        """
+        if (cached := self._invite_round.get(is_game)) is not None:
+            return cached
+        summaries = await self._async_fetch_invite_info(schedule_id)
+        self._invite_round[is_game] = summaries
+        return summaries
+
+    async def _async_fetch_invite_info(
+        self, schedule_id: str
+    ) -> dict[int, dict[str, Any]]:
         url = (
             f"https://{self._domain}/api/v1/{self._team_slug}"
             f"/schedules/invites/activities?scheduleId={schedule_id}"
@@ -2090,6 +2109,11 @@ class SvenskalagWebClient:
             return None
         return _parse_latest_news(final_url, page)
 
+    @property
+    def logged_in(self) -> bool:
+        """Whether this client holds a login that worked."""
+        return self._logged_in
+
     async def async_get_club_teams(self) -> list[dict[str, Any]] | None:
         """Return every team page in the club, or None if the list can't be read.
 
@@ -2165,6 +2189,7 @@ class SvenskalagWebClient:
             "dropped": {"no_start": 0, "out_of_range": 0},
         }
         self.last_report = report
+        self._invite_round = {}
 
         urls: set[str] = set()
         # Links seen only in months after next can wait when pages are deferred.
@@ -2334,7 +2359,7 @@ class SvenskalagWebClient:
                 if _is_due(
                     saved[0] if saved else None, now, _schedule_points(schedules, tz)
                 ):
-                    invite_info = await self._async_invite_info(activity_id)
+                    invite_info = await self._async_invite_info(activity_id, is_game)
                     self._invite_cache[activity_id] = (now, invite_info)
                 else:
                     invite_info = saved[1] if saved else {}
