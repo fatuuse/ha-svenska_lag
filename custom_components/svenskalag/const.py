@@ -18,6 +18,8 @@ CONF_PASSWORD: Final = "password"
 
 # Options
 CONF_UPDATE_HOURS: Final = "update_hours"
+CONF_DAYS_AHEAD: Final = "days_ahead"
+CONF_MISSING_INVITE_DAYS: Final = "missing_invite_days"
 
 # Subentry type for one team under a username login
 SUBENTRY_TYPE_TEAM: Final = "team"
@@ -33,7 +35,8 @@ PRE_START_REFRESH: Final = timedelta(hours=1)
 API_BASE_URL: Final = "https://api.svenskalag.se"
 
 # How far ahead to fetch activities. Covers a season.
-DAYS_AHEAD: Final = 180
+DAYS_AHEAD: Final = 180  # default; options: CONF_DAYS_AHEAD
+DAYS_AHEAD_RANGE: Final = (14, 365)
 # How far ahead to read attendance and invite rows for the web client.
 # Each is an extra request per activity series, so keep this short (4 weeks);
 # the activity itself (time, location, cancelled) is unaffected either way.
@@ -70,7 +73,8 @@ SMS_BALANCE_MAX_AGE: Final = timedelta(days=7)
 # The rest follow in an extra update this long after.
 DEFERRED_PAGES_DELAY: Final = timedelta(minutes=2)
 # How soon before an activity a missing invitation is flagged.
-MISSING_INVITE_WINDOW_DAYS: Final = 14
+MISSING_INVITE_WINDOW_DAYS: Final = 14  # default; options: CONF_MISSING_INVITE_DAYS
+MISSING_INVITE_DAYS_RANGE: Final = (1, 60)
 
 # SMS service
 SERVICE_SEND_SMS: Final = "send_sms"

@@ -121,12 +121,13 @@ cf = _load_config_flow()
 def test_default_name_splits_repeated_sport_prefix() -> None:
     """The real-world slug this feature was built for."""
     assert (
-        cf._default_team_name("ingaroif-innebandy-innebandyp2015") == "Innebandy P2015"
+        cf._default_team_name("exempelklubb-innebandy-innebandyp2015")
+        == "Innebandy P2015"
     )
 
 
 def test_default_name_with_different_sport_and_code() -> None:
-    assert cf._default_team_name("ingaroif-fotboll-fotbollf07") == "Fotboll F07"
+    assert cf._default_team_name("exempelklubb-fotboll-fotbollf07") == "Fotboll F07"
 
 
 def test_default_name_prefix_with_no_suffix() -> None:
@@ -146,8 +147,8 @@ def test_default_name_empty_string() -> None:
 
 
 def test_clean_slug_strips_whitespace_and_slashes() -> None:
-    assert cf._clean_slug("  /ingaroif-innebandy-innebandyp2015/  ") == (
-        "ingaroif-innebandy-innebandyp2015"
+    assert cf._clean_slug("  /exempelklubb-innebandy-innebandyp2015/  ") == (
+        "exempelklubb-innebandy-innebandyp2015"
     )
 
 

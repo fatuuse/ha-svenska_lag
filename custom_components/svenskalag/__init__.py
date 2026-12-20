@@ -95,9 +95,7 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
             translation_placeholders={"title": entry.title},
         )
         raise ConfigEntryError(
-            "Den här posten använder det gamla formatet med ett lag per post, "
-            "vilket inte längre stöds. Ta bort den och lägg till inloggningen "
-            "igen, lägg sedan till lagen."
+            translation_domain=DOMAIN, translation_key="legacy_entry_format"
         )
     else:
         # One per login: pages like Mina sidor > Kallelser are fetched once

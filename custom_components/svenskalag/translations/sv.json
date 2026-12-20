@@ -27,7 +27,7 @@
       },
       "reauth_confirm": {
         "title": "Autentisera Svenskalag igen",
-        "description": "Svenskalag godkänner inte längre den sparade inloggningen. Ange aktuella uppgifter.",
+        "description": "Svenskalag godkänner inte längre den sparade inloggningen för {account}. Ange aktuella uppgifter.",
         "data": {
           "token": "Ny personnyckel",
           "password": "Lösenord"
@@ -94,10 +94,12 @@
   "options": {
     "step": {
       "init": {
-        "title": "Uppdateringsfrekvens",
-        "description": "Timmar mellan uppdateringar. Under en aktivitet hämtas data var femte minut, från en timme före start till 30 minuter efter slut.",
+        "title": "Inställningar",
+        "description": "Hur ofta data hämtas och hur långt fram integrationen tittar. Under en aktivitet hämtas data var femte minut, från en timme före start till 30 minuter efter slut.",
         "data": {
-          "update_hours": "Timmar mellan uppdateringar (standard 12)"
+          "update_hours": "Timmar mellan uppdateringar (standard 12)",
+          "days_ahead": "Dagar framåt i kalendern (standard 180)",
+          "missing_invite_days": "Dagar före en aktivitet som Kallelse saknas bevakar (standard 14)"
         }
       }
     }
@@ -151,9 +153,6 @@
       }
     },
     "binary_sensor": {
-      "needs_reply": {
-        "name": "Svar krävs"
-      },
       "missing_invite": {
         "name": "Kallelse saknas"
       }
@@ -210,6 +209,38 @@
     "legacy_entry_format": {
       "title": "Föråldrad Svenskalag-post",
       "description": "Posten \"{title}\" använder det gamla formatet med ett lag per post, vilket inte längre stöds. Ta bort posten och lägg till inloggningen igen under Inställningar > Enheter och tjänster, lägg sedan till lagen på nytt."
+    }
+  },
+  "exceptions": {
+    "legacy_entry_format": {
+      "message": "Den här posten använder det gamla formatet med ett lag per post, vilket inte längre stöds. Ta bort den och lägg till inloggningen igen, lägg sedan till lagen."
+    },
+    "login_rejected": {
+      "message": "Svenskalag godkände inte inloggningen: {error}"
+    },
+    "update_failed": {
+      "message": "Kunde inte hämta data från Svenskalag: {error}"
+    },
+    "sms_needs_user": {
+      "message": "SMS kan bara skickas av en inloggad administratör i Home Assistant, till exempel via en instrumentpanelsknapp eller Utvecklarverktyg."
+    },
+    "sms_needs_admin": {
+      "message": "Bara administratörer i Home Assistant får skicka SMS via Svenskalag."
+    },
+    "sms_needs_confirm": {
+      "message": "Sätt confirm: true för att skicka SMS:et."
+    },
+    "team_not_found": {
+      "message": "Hittade inget Svenskalag-lag för den valda enheten."
+    },
+    "sms_needs_web_login": {
+      "message": "SMS kan bara skickas för ett lag inloggat med användarnamn och lösenord."
+    },
+    "team_id_unknown": {
+      "message": "Lagets id på sajten är inte känt ännu. Vänta på nästa uppdatering och försök igen."
+    },
+    "sms_failed": {
+      "message": "Kunde inte skicka SMS:et: {error}"
     }
   }
 }

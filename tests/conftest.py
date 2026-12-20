@@ -90,7 +90,18 @@ def _install_shared_stubs() -> None:
     exceptions = types.ModuleType("homeassistant.exceptions")
 
     class HomeAssistantError(Exception):
-        pass
+        # Like the real class: a translated message by key, or plain text.
+        def __init__(
+            self,
+            *args: object,
+            translation_domain: str | None = None,
+            translation_key: str | None = None,
+            translation_placeholders: dict[str, str] | None = None,
+        ) -> None:
+            super().__init__(*(args or (translation_key,)))
+            self.translation_domain = translation_domain
+            self.translation_key = translation_key
+            self.translation_placeholders = translation_placeholders
 
     class ServiceValidationError(HomeAssistantError):
         pass

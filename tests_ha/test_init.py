@@ -18,6 +18,7 @@ from pytest_homeassistant_custom_component.components.recorder.common import (
 
 from custom_components.svenskalag.api import SvenskalagAuthError, SvenskalagError
 from custom_components.svenskalag.const import (
+    CONF_DAYS_AHEAD,
     CONF_DOMAIN,
     CONF_PASSWORD,
     CONF_TEAM_SLUG,
@@ -171,8 +172,8 @@ async def test_stats_page_only_for_team_sports(
     [
         (
             {"sport": "Innebandy", "eventTypes": [1, 2, 5, 6, 7]},
-            ["next_training_attendance", "next_match_attendance", "team_stats"],
-            ["next_meeting", "next_competition"],
+            ["next_training_attendance", "next_match_attendance"],
+            ["next_meeting", "next_competition", "team_stats"],
         ),
         (
             {"sport": "Friidrott", "eventTypes": [1, 2, 5]},
@@ -197,7 +198,7 @@ async def test_stats_page_only_for_team_sports(
         (
             None,
             ["next_training_attendance", "next_match_attendance"],
-            ["next_meeting", "next_competition"],
+            ["next_meeting", "next_competition", "team_stats"],
         ),
     ],
 )
@@ -224,6 +225,26 @@ async def test_team_kind_decides_enabled_sensors(
         entry = registry.async_get(entity_id)
         assert entry is not None
         assert (entry.disabled_by is None) is (key in enabled), key
+
+
+async def test_removed_reply_binary_sensor_is_cleaned_up(
+    hass: HomeAssistant,
+    mock_web_client: AsyncMock,
+    web_entry: MockConfigEntry,
+) -> None:
+    web_entry.add_to_hass(hass)
+    (subentry_id,) = web_entry.subentries
+    registry = er.async_get(hass)
+    old = registry.async_get_or_create(
+        "binary_sensor",
+        DOMAIN,
+        f"{subentry_id}_needs_reply",
+        config_entry=web_entry,
+        config_subentry_id=subentry_id,
+    )
+    await hass.config_entries.async_setup(web_entry.entry_id)
+    await hass.async_block_till_done()
+    assert registry.async_get(old.entity_id) is None
 
 
 async def test_web_entry_gets_one_device_per_team(
@@ -290,6 +311,49 @@ async def test_rejected_login_starts_reauth(
     flows = hass.config_entries.flow.async_progress()
     assert len(flows) == 1
     assert flows[0]["context"]["source"] == SOURCE_REAUTH
+
+
+async def test_rejected_web_login_starts_reauth(
+    hass: HomeAssistant, mock_web_client: AsyncMock, web_entry: MockConfigEntry
+) -> None:
+    mock_web_client.side_effect = SvenskalagAuthError("nej")
+    await _setup(hass, web_entry)
+
+    assert web_entry.state is ConfigEntryState.SETUP_ERROR
+    flows = hass.config_entries.flow.async_progress()
+    assert len(flows) == 1
+    assert flows[0]["context"]["source"] == SOURCE_REAUTH
+    assert flows[0]["context"]["entry_id"] == web_entry.entry_id
+
+
+async def test_login_rejected_later_starts_reauth(
+    hass: HomeAssistant, mock_web_client: AsyncMock, web_entry: MockConfigEntry
+) -> None:
+    """A password changed on the site after setup leads to reauth on refresh."""
+    await _setup(hass, web_entry)
+    assert web_entry.state is ConfigEntryState.LOADED
+
+    mock_web_client.side_effect = SvenskalagAuthError("nej")
+    (coordinator,) = web_entry.runtime_data.values()
+    await coordinator.async_refresh()
+    await hass.async_block_till_done()
+
+    flows = hass.config_entries.flow.async_progress()
+    assert [f["context"]["source"] for f in flows] == [SOURCE_REAUTH]
+
+
+async def test_calendar_range_follows_days_ahead_option(
+    hass: HomeAssistant, mock_web_client: AsyncMock, web_entry: MockConfigEntry
+) -> None:
+    web_entry.add_to_hass(hass)
+    hass.config_entries.async_update_entry(web_entry, options={CONF_DAYS_AHEAD: 30})
+    await hass.config_entries.async_setup(web_entry.entry_id)
+    await hass.async_block_till_done()
+
+    start, end = mock_web_client.call_args.args[:2]
+    assert (end - start).days == 31
+    (coordinator,) = web_entry.runtime_data.values()
+    assert coordinator.days_ahead == 30
 
 
 async def test_unreachable_site_retries_setup(

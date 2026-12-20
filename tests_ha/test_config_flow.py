@@ -8,12 +8,14 @@ from unittest.mock import AsyncMock, patch
 import pytest
 from homeassistant.config_entries import SOURCE_USER
 from homeassistant.core import HomeAssistant
-from homeassistant.data_entry_flow import FlowResultType
+from homeassistant.data_entry_flow import FlowResultType, InvalidData
 from pytest_homeassistant_custom_component.common import MockConfigEntry
 
 from custom_components.svenskalag.api import SvenskalagAuthError, SvenskalagError
 from custom_components.svenskalag.const import (
+    CONF_DAYS_AHEAD,
     CONF_DOMAIN,
+    CONF_MISSING_INVITE_DAYS,
     CONF_PASSWORD,
     CONF_TEAM_SLUG,
     CONF_TOKEN,
@@ -360,6 +362,25 @@ async def test_reauth_with_wrong_password_shows_error(
     assert web_entry.data[CONF_PASSWORD] == TEST_PASSWORD
 
 
+async def test_reauth_with_new_password_saves_and_reloads(
+    hass: HomeAssistant,
+    check_login: AsyncMock,
+    mock_web_client: AsyncMock,
+    web_entry: MockConfigEntry,
+) -> None:
+    web_entry.add_to_hass(hass)
+    result = await web_entry.start_reauth_flow(hass)
+    assert result["step_id"] == "reauth_confirm"
+    assert result["description_placeholders"] == {"account": web_entry.title}
+
+    result = await hass.config_entries.flow.async_configure(
+        result["flow_id"], {CONF_PASSWORD: "nytt-losenord"}
+    )
+    assert result["type"] is FlowResultType.ABORT
+    assert result["reason"] == "reauth_successful"
+    assert web_entry.data[CONF_PASSWORD] == "nytt-losenord"
+
+
 # --- Team subentry ------------------------------------------------------------
 
 
@@ -418,4 +439,42 @@ async def test_options_flow_sets_update_hours(
         result["flow_id"], {CONF_UPDATE_HOURS: 6}
     )
     assert result["type"] is FlowResultType.CREATE_ENTRY
-    assert token_entry.options == {CONF_UPDATE_HOURS: 6}
+    assert token_entry.options == {
+        CONF_UPDATE_HOURS: 6,
+        CONF_DAYS_AHEAD: 180,
+        CONF_MISSING_INVITE_DAYS: 14,
+    }
+
+
+async def test_options_flow_sets_windows(
+    hass: HomeAssistant, token_entry: MockConfigEntry
+) -> None:
+    token_entry.add_to_hass(hass)
+    result = await hass.config_entries.options.async_init(token_entry.entry_id)
+    result = await hass.config_entries.options.async_configure(
+        result["flow_id"],
+        {CONF_UPDATE_HOURS: 12, CONF_DAYS_AHEAD: 60, CONF_MISSING_INVITE_DAYS: 7},
+    )
+    assert result["type"] is FlowResultType.CREATE_ENTRY
+    assert token_entry.options[CONF_DAYS_AHEAD] == 60
+    assert token_entry.options[CONF_MISSING_INVITE_DAYS] == 7
+
+
+@pytest.mark.parametrize(
+    "options",
+    [
+        {CONF_DAYS_AHEAD: 5},
+        {CONF_DAYS_AHEAD: 1000},
+        {CONF_MISSING_INVITE_DAYS: 0},
+        {CONF_MISSING_INVITE_DAYS: 90},
+    ],
+)
+async def test_options_flow_rejects_windows_out_of_range(
+    hass: HomeAssistant, token_entry: MockConfigEntry, options: dict[str, int]
+) -> None:
+    token_entry.add_to_hass(hass)
+    result = await hass.config_entries.options.async_init(token_entry.entry_id)
+    with pytest.raises(InvalidData):
+        await hass.config_entries.options.async_configure(
+            result["flow_id"], {CONF_UPDATE_HOURS: 12, **options}
+        )

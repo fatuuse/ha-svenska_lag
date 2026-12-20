@@ -45,13 +45,6 @@
       }
     },
     "binary_sensor": {
-      "needs_reply": {
-        "default": "mdi:email-outline",
-        "state": {
-          "on": "mdi:email-alert",
-          "off": "mdi:email-check-outline"
-        }
-      },
       "missing_invite": {
         "default": "mdi:email-off-outline",
         "state": {

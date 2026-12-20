@@ -40,7 +40,7 @@ def _activity(**overrides) -> dict:
         "is_home": True,
         "start": start,
         "end": start + timedelta(hours=1),
-        "location": "Ingarövallen",
+        "location": "Exempelvallen",
         "gathering_at": None,
         "gathering_location": None,
         "cancelled": False,
@@ -95,7 +95,7 @@ def _raw(activities: list[dict]) -> dict:
     return {"person": {"firstName": "Test"}, "activities": raw_activities}
 
 
-def _process(activities: list[dict]) -> co.SvenskalagData:
+def _process(activities: list[dict], window_days: int = 14) -> co.SvenskalagData:
     # The shared conftest stub's parse_datetime always returns None (nothing
     # else in the suite needs it to actually parse), so swap in a real ISO
     # parser for the duration of this test.
@@ -104,7 +104,7 @@ def _process(activities: list[dict]) -> co.SvenskalagData:
     co.dt_util.now = lambda: NOW
     co.dt_util.parse_datetime = lambda value: datetime.fromisoformat(value)
     try:
-        return co.SvenskalagCoordinator._process(_raw(activities))
+        return co.SvenskalagCoordinator._process(_raw(activities), window_days)
     finally:
         co.dt_util.now = original_now
         co.dt_util.parse_datetime = original_parse
@@ -180,6 +180,14 @@ def test_a_closer_match_does_not_hide_a_further_matchs_missing_invite():
     assert titles == {"Match B"}
 
 
+def test_window_follows_the_configured_days():
+    activity = _activity(start=NOW + timedelta(days=10), invited_at=None)
+    assert len(_process([activity], window_days=14).missing_invites) == 1
+    assert _process([activity], window_days=7).missing_invites == []
+    far = _activity(start=NOW + timedelta(days=25), invited_at=None)
+    assert len(_process([far], window_days=30).missing_invites) == 1
+
+
 _TESTS = [
     test_activity_without_invite_within_window_is_flagged,
     test_activity_with_invite_sent_is_not_flagged,
@@ -188,6 +196,7 @@ _TESTS = [
     test_cancelled_activity_is_never_flagged,
     test_training_before_a_match_does_not_hide_the_matchs_missing_invite,
     test_a_closer_match_does_not_hide_a_further_matchs_missing_invite,
+    test_window_follows_the_configured_days,
 ]
 
 
