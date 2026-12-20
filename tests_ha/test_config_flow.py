@@ -371,7 +371,8 @@ async def test_reauth_with_new_password_saves_and_reloads(
     web_entry.add_to_hass(hass)
     result = await web_entry.start_reauth_flow(hass)
     assert result["step_id"] == "reauth_confirm"
-    assert result["description_placeholders"] == {"account": web_entry.title}
+    # Home Assistant adds its own "name" placeholder; only ours is checked.
+    assert result["description_placeholders"]["account"] == web_entry.title
 
     result = await hass.config_entries.flow.async_configure(
         result["flow_id"], {CONF_PASSWORD: "nytt-losenord"}
