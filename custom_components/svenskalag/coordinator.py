@@ -18,6 +18,8 @@ from homeassistant.util import dt as dt_util
 from .api import SvenskalagAuthError, SvenskalagClient, SvenskalagError
 from .const import (
     BOUNDARY_DELAY,
+    CONF_DAYS_AHEAD,
+    CONF_MISSING_INVITE_DAYS,
     CONF_UPDATE_HOURS,
     DAYS_AHEAD,
     DEFAULT_UPDATE_HOURS,
@@ -192,12 +194,21 @@ class SvenskalagCoordinator(DataUpdateCoordinator[SvenskalagData]):
         self.team_slug = team_slug
         # Keys statistics and entity ids. Person key logins have no subentry.
         self.stats_key = subentry_id or entry.entry_id
+        # Options are read once; changing them reloads the entry.
+        self.days_ahead = self._configured_days(entry, CONF_DAYS_AHEAD, DAYS_AHEAD)
+        self.missing_invite_days = self._configured_days(
+            entry, CONF_MISSING_INVITE_DAYS, MISSING_INVITE_WINDOW_DAYS
+        )
         # Web client edit pages, saved so a restart doesn't refetch them all.
         self._page_store: Store[dict[str, Any]] | None = (
             Store(hass, PAGE_STORE_VERSION, _page_store_key(self.stats_key))
             if hasattr(api, "import_page_cache")
             else None
         )
+
+    @staticmethod
+    def _configured_days(entry: ConfigEntry, key: str, default: int) -> int:
+        return int(entry.options.get(key, default))
 
     @staticmethod
     def _configured_hours(entry: ConfigEntry) -> int:
@@ -281,14 +292,22 @@ class SvenskalagCoordinator(DataUpdateCoordinator[SvenskalagData]):
         try:
             raw = await self.api.async_get_my_activities(
                 today - timedelta(days=1),
-                today + timedelta(days=DAYS_AHEAD),
+                today + timedelta(days=self.days_ahead),
             )
         except SvenskalagAuthError as err:
-            raise ConfigEntryAuthFailed(str(err)) from err
+            raise ConfigEntryAuthFailed(
+                translation_domain=DOMAIN,
+                translation_key="login_rejected",
+                translation_placeholders={"error": str(err)},
+            ) from err
         except SvenskalagError as err:
-            raise UpdateFailed(str(err)) from err
+            raise UpdateFailed(
+                translation_domain=DOMAIN,
+                translation_key="update_failed",
+                translation_placeholders={"error": str(err)},
+            ) from err
 
-        data = self._process(raw)
+        data = self._process(raw, self.missing_invite_days)
         (
             data.membership_period_name,
             data.membership_period_end,
@@ -373,7 +392,9 @@ class SvenskalagCoordinator(DataUpdateCoordinator[SvenskalagData]):
             return None
 
     @staticmethod
-    def _process(raw: dict[str, Any]) -> SvenskalagData:
+    def _process(
+        raw: dict[str, Any], missing_invite_days: int = MISSING_INVITE_WINDOW_DAYS
+    ) -> SvenskalagData:
         now = dt_util.now()
         person = raw.get("person") or {}
         name = (
@@ -406,7 +427,7 @@ class SvenskalagCoordinator(DataUpdateCoordinator[SvenskalagData]):
             (a["team_id"] for a in activities if a["team_id"] is not None), None
         )
 
-        invite_window = now + timedelta(days=MISSING_INVITE_WINDOW_DAYS)
+        invite_window = now + timedelta(days=missing_invite_days)
         missing_invites = [
             a
             for a in upcoming

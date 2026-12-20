@@ -18,7 +18,7 @@ from homeassistant.core import HomeAssistant
 from homeassistant.helpers import entity_registry as er
 from homeassistant.helpers.entity_platform import AddEntitiesCallback
 
-from .const import DAYS_AHEAD, DOMAIN, TeamKind
+from .const import DOMAIN, TeamKind
 from .coordinator import SvenskalagCoordinator, SvenskalagData
 from .entity import SvenskalagEntity, activity_attributes
 from .models import Activity
@@ -152,8 +152,10 @@ TEAM_STATS = SvenskalagSensorDescription(
     key="team_stats",
     translation_key="team_stats",
     state_class=SensorStateClass.MEASUREMENT,
-    # Series points only exist for team sports.
-    enabled_for=_TEAM_SPORT,
+    # Off for every team from the start: series points only exist for team
+    # sports, and younger teams play without a table. Turn it on when needed.
+    enabled_for=frozenset(),
+    enabled_when_unknown=False,
 )
 
 
@@ -250,7 +252,7 @@ class UpcomingCountSensor(SvenskalagEntity, SensorEntity):
 
     @property
     def extra_state_attributes(self) -> dict[str, Any]:
-        return {"days_ahead": DAYS_AHEAD}
+        return {"days_ahead": self.coordinator.days_ahead}
 
 
 class NextAttendanceSensor(SvenskalagEntity, SensorEntity):

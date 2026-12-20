@@ -58,31 +58,31 @@ async def _async_handle_send_sms(hass: HomeAssistant, call: ServiceCall) -> None
     user_id = call.context.user_id
     if user_id is None:
         raise ServiceValidationError(
-            "SMS kan bara skickas av en inloggad administratör i Home Assistant, "
-            "till exempel via en instrumentpanelsknapp eller Utvecklarverktyg."
+            translation_domain=DOMAIN, translation_key="sms_needs_user"
         )
     user = await hass.auth.async_get_user(user_id)
     if user is None or not user.is_admin:
         raise ServiceValidationError(
-            "Bara administratörer i Home Assistant får skicka SMS via Svenskalag."
+            translation_domain=DOMAIN, translation_key="sms_needs_admin"
         )
 
     if not call.data["confirm"]:
-        raise ServiceValidationError("Sätt confirm: true för att skicka SMS:et.")
+        raise ServiceValidationError(
+            translation_domain=DOMAIN, translation_key="sms_needs_confirm"
+        )
 
     coordinator = _find_coordinator(hass, call.data["device_id"])
     if coordinator is None:
         raise ServiceValidationError(
-            "Hittade inget Svenskalag-lag för den valda enheten."
+            translation_domain=DOMAIN, translation_key="team_not_found"
         )
     if not coordinator.api.supports_admin:
         raise ServiceValidationError(
-            "SMS kan bara skickas för ett lag inloggat med användarnamn och lösenord."
+            translation_domain=DOMAIN, translation_key="sms_needs_web_login"
         )
     if coordinator.data is None or coordinator.data.team_id is None:
         raise ServiceValidationError(
-            "Lagets id på sajten är inte känt ännu. Vänta på nästa uppdatering "
-            "och försök igen."
+            translation_domain=DOMAIN, translation_key="team_id_unknown"
         )
 
     recipient_type = SmsRecipientType(call.data["recipient_type"])
@@ -94,7 +94,11 @@ async def _async_handle_send_sms(hass: HomeAssistant, call: ServiceCall) -> None
             sender_no=call.data["sender_no"],
         )
     except SvenskalagError as err:
-        raise HomeAssistantError(str(err)) from err
+        raise HomeAssistantError(
+            translation_domain=DOMAIN,
+            translation_key="sms_failed",
+            translation_placeholders={"error": str(err)},
+        ) from err
 
     # The balance just changed; read it now rather than wait up to a week.
     await coordinator.async_refresh_sms_balance()

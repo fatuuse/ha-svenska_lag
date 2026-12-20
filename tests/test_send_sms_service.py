@@ -56,7 +56,18 @@ def _install_ha_stubs():
     exceptions = types.ModuleType("homeassistant.exceptions")
 
     class HomeAssistantError(Exception):
-        pass
+        # Like the real class: a translated message by key, or plain text.
+        def __init__(
+            self,
+            *args: object,
+            translation_domain: str | None = None,
+            translation_key: str | None = None,
+            translation_placeholders: dict[str, str] | None = None,
+        ) -> None:
+            super().__init__(*(args or (translation_key,)))
+            self.translation_domain = translation_domain
+            self.translation_key = translation_key
+            self.translation_placeholders = translation_placeholders
 
     class ServiceValidationError(HomeAssistantError):
         pass
@@ -263,7 +274,7 @@ def test_no_user_context_is_refused():
     try:
         _run(services._async_handle_send_sms(hass, call))
     except ServiceValidationError as err:
-        assert "administrat" in str(err).lower()
+        assert err.translation_key == "sms_needs_user"
         return
     raise AssertionError("expected ServiceValidationError")
 
@@ -274,7 +285,7 @@ def test_non_admin_user_is_refused():
     try:
         _run(services._async_handle_send_sms(hass, call))
     except ServiceValidationError as err:
-        assert "administrat" in str(err).lower()
+        assert err.translation_key == "sms_needs_admin"
         return
     raise AssertionError("expected ServiceValidationError")
 
@@ -295,7 +306,7 @@ def test_admin_without_confirm_is_refused_before_any_device_lookup():
     try:
         _run(services._async_handle_send_sms(hass, call))
     except ServiceValidationError as err:
-        assert "confirm" in str(err).lower()
+        assert err.translation_key == "sms_needs_confirm"
         return
     raise AssertionError("expected ServiceValidationError")
 
@@ -310,7 +321,7 @@ def test_admin_with_confirm_but_unknown_device_is_refused():
         try:
             _run(services._async_handle_send_sms(hass, call))
         except ServiceValidationError as err:
-            assert "lag" in str(err).lower() or "device" in str(err).lower()
+            assert err.translation_key == "team_not_found"
             return
         raise AssertionError("expected ServiceValidationError")
     finally:
@@ -333,7 +344,7 @@ def test_admin_confirmed_known_device_but_non_admin_capable_api_is_refused():
         try:
             _run(services._async_handle_send_sms(hass, call))
         except ServiceValidationError as err:
-            assert "användarnamn" in str(err).lower() or "password" in str(err).lower()
+            assert err.translation_key == "sms_needs_web_login"
             return
         raise AssertionError("expected ServiceValidationError")
     finally:
@@ -361,7 +372,7 @@ def test_admin_confirmed_but_team_id_not_known_yet_is_refused():
         try:
             _run(services._async_handle_send_sms(hass, call))
         except ServiceValidationError as err:
-            assert "id" in str(err).lower()
+            assert err.translation_key == "team_id_unknown"
             return
         raise AssertionError("expected ServiceValidationError")
     finally:
@@ -396,7 +407,8 @@ def test_admin_confirmed_known_device_wraps_the_send_error():
         try:
             _run(services._async_handle_send_sms(hass, call))
         except HomeAssistantError as err:
-            assert "could not send" in str(err).lower()
+            assert err.translation_key == "sms_failed"
+            assert err.translation_placeholders == {"error": "could not send"}
             return
         raise AssertionError("expected HomeAssistantError")
     finally:

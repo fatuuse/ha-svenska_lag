@@ -13,7 +13,14 @@ from homeassistant.config_entries import ConfigEntry
 from homeassistant.core import HomeAssistant
 from homeassistant.util import dt as dt_util
 
-from .const import CONF_PASSWORD, CONF_TOKEN, CONF_UPDATE_HOURS, CONF_USERNAME
+from .const import (
+    CONF_DAYS_AHEAD,
+    CONF_MISSING_INVITE_DAYS,
+    CONF_PASSWORD,
+    CONF_TOKEN,
+    CONF_UPDATE_HOURS,
+    CONF_USERNAME,
+)
 
 TO_REDACT = {CONF_TOKEN, CONF_PASSWORD, CONF_USERNAME}
 
@@ -59,7 +66,14 @@ async def async_get_config_entry_diagnostics(
         "entry": {
             "auth": auth,
             "data": async_redact_data(dict(entry.data), TO_REDACT),
-            "options": {CONF_UPDATE_HOURS: entry.options.get(CONF_UPDATE_HOURS)},
+            "options": {
+                key: entry.options.get(key)
+                for key in (
+                    CONF_UPDATE_HOURS,
+                    CONF_DAYS_AHEAD,
+                    CONF_MISSING_INVITE_DAYS,
+                )
+            },
             "subentries": [
                 sub.data.get("team_slug") for sub in entry.subentries.values()
             ],

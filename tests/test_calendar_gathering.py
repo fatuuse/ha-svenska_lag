@@ -134,7 +134,7 @@ def _activity(**overrides) -> dict:
         "is_home": None,
         "start": start,
         "end": end,
-        "location": "Ingarövallen",
+        "location": "Exempelvallen",
         "gathering_at": None,
         "gathering_location": None,
         "cancelled": False,
@@ -210,7 +210,7 @@ def test_gathering_event_uses_gathering_location():
         start=start,
         gathering_at=start - timedelta(minutes=30),
         gathering_location="Omklädningsrum 2",
-        location="Ingarövallen",
+        location="Exempelvallen",
     )
     event = cal._gathering_event(activity)
     assert event.location == "Omklädningsrum 2"

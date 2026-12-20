@@ -27,7 +27,7 @@
       },
       "reauth_confirm": {
         "title": "Re-authenticate Svenskalag",
-        "description": "Svenskalag no longer accepts the saved login. Enter the current details.",
+        "description": "Svenskalag no longer accepts the saved login for {account}. Enter the current details.",
         "data": {
           "token": "New person key",
           "password": "Password"
@@ -94,10 +94,12 @@
   "options": {
     "step": {
       "init": {
-        "title": "Update frequency",
-        "description": "Hours between updates. Updates run every 5 minutes around an activity, from one hour before the start until 30 minutes after the end.",
+        "title": "Settings",
+        "description": "How often data is fetched and how far ahead the integration looks. During an activity data is fetched every five minutes, from one hour before start to 30 minutes after the end.",
         "data": {
-          "update_hours": "Hours between updates (default 12)"
+          "update_hours": "Hours between updates (default 12)",
+          "days_ahead": "Days ahead in the calendar (default 180)",
+          "missing_invite_days": "Days before an activity that Invitation missing watches (default 14)"
         }
       }
     }
@@ -151,9 +153,6 @@
       }
     },
     "binary_sensor": {
-      "needs_reply": {
-        "name": "Reply needed"
-      },
       "missing_invite": {
         "name": "Invitation missing"
       }
@@ -210,6 +209,38 @@
     "legacy_entry_format": {
       "title": "Outdated Svenskalag entry",
       "description": "The entry \"{title}\" uses the old one-team-per-entry format, which is no longer supported. Remove it and add the login again under Settings > Devices & services, then add the teams again."
+    }
+  },
+  "exceptions": {
+    "legacy_entry_format": {
+      "message": "This entry uses the old format with one team per entry, which is no longer supported. Remove it, add the login again and then add the teams."
+    },
+    "login_rejected": {
+      "message": "Svenskalag rejected the login: {error}"
+    },
+    "update_failed": {
+      "message": "Could not fetch data from Svenskalag: {error}"
+    },
+    "sms_needs_user": {
+      "message": "SMS can only be sent by a signed-in Home Assistant administrator, for example from a dashboard button or Developer tools."
+    },
+    "sms_needs_admin": {
+      "message": "Only Home Assistant administrators may send SMS via Svenskalag."
+    },
+    "sms_needs_confirm": {
+      "message": "Set confirm: true to send the SMS."
+    },
+    "team_not_found": {
+      "message": "No Svenskalag team found for the selected device."
+    },
+    "sms_needs_web_login": {
+      "message": "SMS can only be sent for a team signed in with username and password."
+    },
+    "team_id_unknown": {
+      "message": "The team's id on the site is not known yet. Wait for the next update and try again."
+    },
+    "sms_failed": {
+      "message": "Could not send the SMS: {error}"
     }
   }
 }

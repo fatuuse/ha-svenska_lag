@@ -31,15 +31,21 @@ from homeassistant.util import dt as dt_util
 
 from .api import SvenskalagApi, SvenskalagAuthError, SvenskalagError
 from .const import (
+    CONF_DAYS_AHEAD,
     CONF_DOMAIN,
+    CONF_MISSING_INVITE_DAYS,
     CONF_PASSWORD,
     CONF_TEAM_NAME,
     CONF_TEAM_SLUG,
     CONF_TOKEN,
     CONF_UPDATE_HOURS,
     CONF_USERNAME,
+    DAYS_AHEAD,
+    DAYS_AHEAD_RANGE,
     DEFAULT_UPDATE_HOURS,
     DOMAIN,
+    MISSING_INVITE_DAYS_RANGE,
+    MISSING_INVITE_WINDOW_DAYS,
     SUBENTRY_TYPE_TEAM,
 )
 from .web_client import SvenskalagWebClient, async_search_clubs
@@ -446,6 +452,8 @@ class SvenskalagConfigFlow(
             step_id="reauth_confirm",
             data_schema=STEP_TOKEN_SCHEMA if uses_token else STEP_PASSWORD_SCHEMA,
             errors=errors,
+            # Several logins can exist (one per club); name the one that failed.
+            description_placeholders={"account": entry.title},
         )
 
     def _get_reauth_entry(self) -> ConfigEntry:
@@ -546,18 +554,37 @@ class SvenskalagTeamSubentryFlow(ConfigSubentryFlow):
 
 
 class SvenskalagOptionsFlow(OptionsFlow):
-    """Set how often data is fetched."""
+    """Set how often data is fetched and how far ahead it looks."""
 
     async def async_step_init(
         self, user_input: dict[str, Any] | None = None
     ) -> ConfigFlowResult:
         if user_input is not None:
             return self.async_create_entry(title="", data=user_input)
-        current = self.config_entry.options.get(CONF_UPDATE_HOURS, DEFAULT_UPDATE_HOURS)
+        options = self.config_entry.options
         schema = vol.Schema(
             {
-                vol.Required(CONF_UPDATE_HOURS, default=current): vol.All(
-                    vol.Coerce(int), vol.Range(min=1, max=24)
+                vol.Required(
+                    CONF_UPDATE_HOURS,
+                    default=options.get(CONF_UPDATE_HOURS, DEFAULT_UPDATE_HOURS),
+                ): vol.All(vol.Coerce(int), vol.Range(min=1, max=24)),
+                vol.Required(
+                    CONF_DAYS_AHEAD, default=options.get(CONF_DAYS_AHEAD, DAYS_AHEAD)
+                ): vol.All(
+                    vol.Coerce(int),
+                    vol.Range(min=DAYS_AHEAD_RANGE[0], max=DAYS_AHEAD_RANGE[1]),
+                ),
+                vol.Required(
+                    CONF_MISSING_INVITE_DAYS,
+                    default=options.get(
+                        CONF_MISSING_INVITE_DAYS, MISSING_INVITE_WINDOW_DAYS
+                    ),
+                ): vol.All(
+                    vol.Coerce(int),
+                    vol.Range(
+                        min=MISSING_INVITE_DAYS_RANGE[0],
+                        max=MISSING_INVITE_DAYS_RANGE[1],
+                    ),
                 ),
             }
         )

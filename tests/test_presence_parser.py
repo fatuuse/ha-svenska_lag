@@ -202,26 +202,29 @@ def test_count_top_level_entries_ignores_nested_commas():
 
 # --- Link parsing ------------------------------------------------------------
 
-TEAM = "ingaroif-innebandy-innebandyp2015"
+TEAM = "exempelklubb-innebandy-innebandyp2015"
 
 
 def test_training_link_gives_id_and_not_match():
-    url = f"/{TEAM}/aktivitet/21184290/traning"
-    assert wc._activity_from_link(url, TEAM) == ("21184290", False)
+    url = f"/{TEAM}/aktivitet/81000001/traning"
+    assert wc._activity_from_link(url, TEAM) == ("81000001", False)
 
 
 def test_match_link_gives_id_and_match():
-    url = f"/{TEAM}/match/21129150/alta-if"
-    assert wc._activity_from_link(url, TEAM) == ("21129150", True)
+    url = f"/{TEAM}/match/81000002/motstandar-if"
+    assert wc._activity_from_link(url, TEAM) == ("81000002", True)
 
 
 def test_full_url_is_accepted():
-    url = f"https://www.ingaroif.se/{TEAM}/aktivitet/21184256/traning"
-    assert wc._activity_from_link(url, TEAM) == ("21184256", False)
+    url = f"https://www.exempelklubb.se/{TEAM}/aktivitet/81000003/traning"
+    assert wc._activity_from_link(url, TEAM) == ("81000003", False)
 
 
 def test_other_team_link_is_rejected():
-    assert wc._activity_from_link("/alta-if/aktivitet/21184256/traning", TEAM) is None
+    assert (
+        wc._activity_from_link("/motstandar-if/aktivitet/81000003/traning", TEAM)
+        is None
+    )
 
 
 def test_news_link_is_rejected():
@@ -239,25 +242,25 @@ def test_non_numeric_id_is_rejected():
 
 def test_match_page_without_schedules_list_is_one_occurrence():
     init = (
-        "vm.init({&quot;scheduleId&quot;:21129154,&quot;scheduleText&quot;:&quot;Match mot V&#228;rmd&#246; IF&quot;,"
-        "&quot;eventTypeId&quot;:7,&quot;place&quot;:&quot;V&#228;rmd&#246; sporthall&quot;,"
+        "vm.init({&quot;scheduleId&quot;:81000004,&quot;scheduleText&quot;:&quot;Match mot Motst&#229;ndar IF&quot;,"
+        "&quot;eventTypeId&quot;:7,&quot;place&quot;:&quot;Exempelhallen&quot;,"
         "&quot;scheduleDate&quot;:&quot;2026-11-21&quot;,&quot;startTime&quot;:&quot;09:15&quot;,"
         "&quot;endTime&quot;:&quot;10:00&quot;,&quot;gatheringTime&quot;:&quot;30&quot;,"
-        "&quot;schedules&quot;:null,&quot;opponent&quot;:&quot;V&#228;rmd&#246; IF&quot;})"
+        "&quot;schedules&quot;:null,&quot;opponent&quot;:&quot;Motst&#229;ndar IF&quot;})"
     )
     html = f'<html><body data-ng-init="{init}"></body></html>'
     series, schedules = wc._parse_activity_page(html)
     assert len(schedules) == 1
-    assert schedules[0]["id"] == 21129154
+    assert schedules[0]["id"] == 81000004
     assert schedules[0]["scheduleDate"] == "2026-11-21T09:15:00"
     assert schedules[0]["scheduleToDate"] == "2026-11-21T10:00:00"
-    assert schedules[0]["text"] == "Match mot V\u00e4rmd\u00f6 IF"
+    assert schedules[0]["text"] == "Match mot Motst\u00e5ndar IF"
     mapped = wc._map_schedule(
         series,
         schedules[0],
-        "ingaroif-innebandy-innebandyp2015",
+        "exempelklubb-innebandy-innebandyp2015",
         True,
-        "https://example.se/x/match/21129154",
+        "https://example.se/x/match/81000004",
         None,
     )
     assert mapped["typeName"] == "Match"
@@ -532,7 +535,7 @@ def test_map_schedule_prefers_invite_rows_over_schedule_fields():
 
     series = {"eventTypeId": 1, "gatheringTime": "0"}
     schedule = {
-        "id": 21184299,
+        "id": 81000005,
         "text": "Träning",
         "scheduleDate": "2026-12-03T17:00:00",
         "scheduleToDate": "2026-12-03T18:15:00",
@@ -549,7 +552,7 @@ def test_map_schedule_prefers_invite_rows_over_schedule_fields():
     mapped = wc._map_schedule(
         series,
         schedule,
-        "ingaroif-innebandy-innebandyp2015",
+        "exempelklubb-innebandy-innebandyp2015",
         False,
         "https://example.se/x",
         UTC,

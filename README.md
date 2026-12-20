@@ -7,9 +7,8 @@ Read-only integration mot Svenskalags officiella API. Hämtar dina kommande akti
 | Entitet | Typ | Beskrivning |
 |---|---|---|
 | Nästa aktivitet | Sensor (timestamp) | Starttid för nästa aktivitet. Detaljer som titel, lag, motståndare, plats och samling finns som attribut. |
-| Kommande aktiviteter | Sensor | Antal kommande, ej inställda aktiviteter i hela kalenderfönstret (ca 180 dagar). |
-| Svar krävs | Binär sensor | På när det finns en kallelse utan svar och svarsfristen inte har gått ut. Listar aktiviteterna med länk till svarssidan. |
-| Kallelse saknas | Binär sensor | På när en kommande aktivitet inom 14 dagar saknar en utskickad kallelse. Listar aktiviteterna med titel, typ och planerat utskicksdatum (om känt). Går igenom *alla* kommande aktiviteter, inte bara nästa träning/match. |
+| Kommande aktiviteter | Sensor | Antal kommande, ej inställda aktiviteter i hela kalenderfönstret (standard 180 dagar, går att ändra under Inställningar). |
+| Kallelse saknas | Binär sensor | På när en kommande aktivitet inom 14 dagar (går att ändra) saknar en utskickad kallelse. Listar aktiviteterna med titel, typ och planerat utskicksdatum (om känt). Går igenom *alla* kommande aktiviteter, inte bara nästa träning/match. |
 | Poäng (aktuell säsong) | Sensor | Poäng i den aktuella säsongen, från lagets egen statistiksida. Matcher, vinster, oavgjorda, förluster, segrar efter förlängning och målskillnad som attribut. Okänt innan säsongen har någon poäng. |
 | Nästa möte | Sensor (timestamp) | Starttid för nästa möte (typ Möten), med detaljer som attribut. |
 | Nästa tävling | Sensor (timestamp) | Starttid för nästa tävling (typ Tävlingar, ej matcher), med detaljer som attribut. |
@@ -25,7 +24,7 @@ Med användarnamn och lösenord läses lagets idrott och kalenderns typfilter av
 | Scoutkår | Idrotten är *Scouting* | Nästa möte |
 | Övriga idrotter (friidrott, golf, orientering …) | Inget av ovan | Träning och Nästa tävling |
 
-Poäng (aktuell säsong) är bara på för lagidrott, och statistiksidan hämtas bara för lagidrott. Övriga sensorer finns kvar men är avstängda och kan slås på under entiteten. Med personnyckel, eller om sidan inte gick att läsa, är träning och match på som tidigare. Regeln gäller bara när sensorn skapas: redan befintliga sensorer behåller sitt läge.
+Poäng (aktuell säsong) är avstängd från början för alla lag, eftersom yngre lag spelar utan tabell. Slå på den när laget har en serie. Statistiksidan hämtas bara för lagidrott och bara när sensorn är på. Övriga sensorer finns kvar men är avstängda och kan slås på under entiteten. Med personnyckel, eller om sidan inte gick att läsa, är träning och match på som tidigare. Regeln gäller bara när sensorn skapas: redan befintliga sensorer behåller sitt läge.
 
 Träningssensorerna räknar bara aktiviteter av typen Träningar, plus aktiviteter utan känd typ. Möten och tävlingar räknas inte längre som träning.
 
@@ -43,9 +42,9 @@ Kopiera mappen `custom_components/svenskalag` till `config/custom_components/` o
 
 ### Användarnamn och lösenord (rekommenderas för lag)
 
-1. Lägg till integrationen och välj *Användarnamn och lösenord*. Ange sajtens adress (till exempel `www.ingaroif.se`), användarnamn och lösenord. Inloggningen gäller per förening: lägg till en koppling för varje förening (till exempel en för fotbollsklubben och en för scoutkåren) och lagen under respektive koppling. Du kan också skriva föreningens namn i adressfältet, till exempel `ingarö`, och välja föreningen i en lista från Svenskalags föreningssökning. Har föreningen ingen egen domän kan du även ange `www.svenskalag.se/<förening>` direkt. Då hämtas lagväljaren från föreningens sida, och föreningens egen sida finns med först i listan.
+1. Lägg till integrationen och välj *Användarnamn och lösenord*. Ange sajtens adress (till exempel `www.exempelklubb.se`), användarnamn och lösenord. Inloggningen gäller per förening: lägg till en koppling för varje förening (till exempel en för fotbollsklubben och en för scoutkåren) och lagen under respektive koppling. Du kan också skriva föreningens namn i adressfältet, till exempel `exempelklubb`, och välja föreningen i en lista från Svenskalags föreningssökning. Har föreningen ingen egen domän kan du även ange `www.svenskalag.se/<förening>` direkt. Då hämtas lagväljaren från föreningens sida, och föreningens egen sida finns med först i listan.
 2. Välj det första laget i listan, som hämtas från föreningens offentliga meny. Inloggningen kontrolleras mot det laget.
-3. Fler lag lägger du till med **Lägg till lag** på integrationens sida. Den listan hämtas inloggad och innehåller även dolda och interna sidor (markerade). Saknas laget i listan, eller går listan inte att läsa, skriver du lagets slug själv, till exempel `ingaroif-innebandy-innebandyp2015`. Slugen finns i lagets adress.
+3. Fler lag lägger du till med **Lägg till lag** på integrationens sida. Den listan hämtas inloggad och innehåller även dolda och interna sidor (markerade). Saknas laget i listan, eller går listan inte att läsa, skriver du lagets slug själv, till exempel `exempelklubb-fotboll-fotbollf2016`. Slugen finns i lagets adress.
 4. Varje lag visas som en undergrupp under inloggningen, med egna entiteter och statistik.
 
 Lägg gärna till nya lag senare på samma sätt. Lag som redan är tillagda kan inte läggas till igen.
@@ -80,9 +79,9 @@ Med personnyckel får aktiviteterna även attributet `withdraw_deadline` (sista 
 automation:
   - alias: Påminnelse om svar på kallelse
     trigger:
-      - platform: state
-        entity_id: binary_sensor.svenskalag_svar_kravs
-        to: "on"
+      - platform: numeric_state
+        entity_id: sensor.svenskalag_kallelser_att_svara_pa
+        above: 0
     action:
       - action: notify.mobile_app_din_telefon
         data:
@@ -180,9 +179,83 @@ automation:
     mode: single
 ```
 
-Fönstret (hur många dagar innan en aktivitet som räknas som "för sent") är satt till 14 dagar i integrationen. Hör av dig om du vill ha det konfigurerbart istället.
+Fönstret (hur många dagar innan en aktivitet som räknas som "för sent") är 14 dagar som standard. Ändra det under integrationens *Konfigurera*, 1–60 dagar.
+
+### Ny kallelse att svara på, alla inloggningar
+
+Notis när någon av sensorerna `sensor.svenskalag_*_kallelser_att_svara_pa` ökar. Sensorn kommer från *Mina sidor › Kallelser* och räknar obesvarade kallelser för hela inloggningen (du själv och kopplade barn), med antalet per person i attributet `per_person`. Alla lag under samma inloggning har därför samma värde, och de ökar samtidigt. `mode: single` med en kort paus på slutet gör att det blir en notis, inte en per lag. Inloggningar och lag som läggs till senare kommer med automatiskt.
+
+```yaml
+automation:
+  - alias: Ny kallelse att svara på
+    description: Notis när en inloggning får en ny obesvarad kallelse
+    trigger:
+      - platform: event
+        event_type: state_changed
+    condition:
+      - condition: template
+        value_template: >
+          {% set e = trigger.event.data %}
+          {{ e.entity_id is match('sensor.svenskalag_.+_kallelser_att_svara_pa$')
+             and e.old_state is not none and e.new_state is not none
+             and e.old_state.state | is_number and e.new_state.state | is_number
+             and e.new_state.state | int > e.old_state.state | int }}
+    action:
+      - variables:
+          sensor: "{{ trigger.event.data.entity_id }}"
+          per_person: "{{ state_attr(sensor, 'per_person') or {} }}"
+      - action: notify.mobile_app_din_telefon
+        data:
+          title: "Ny kallelse att svara på"
+          message: >
+            {% for namn, antal in per_person.items() if antal | int > 0 %}
+            {{ namn }}: {{ antal }}
+            {% else %}
+            {{ states(sensor) }} kallelser väntar på svar.
+            {% endfor %}
+      # Swallows the same increase on the login's other teams.
+      - delay: "00:01:00"
+    mode: single
+    max_exceeded: silent
+```
+
+Villkoret kräver att både det gamla och det nya värdet är siffror, så automationen inte triggar vid omstart (`unknown`/`unavailable`). Den triggar bara när antalet ökar, alltså inte när du har svarat.
+
+Daglig påminnelse så länge något är obesvarat. En sensor per inloggning räcker, eftersom lagen under samma inloggning har samma värde:
+
+```yaml
+automation:
+  - alias: Obesvarade kallelser, daglig påminnelse
+    trigger:
+      - platform: time
+        at: "18:00:00"
+    variables:
+      totalt: >
+        {% set ns = namespace(per_person={}) %}
+        {% for s in states.sensor
+             | selectattr('entity_id', 'match', 'sensor.svenskalag_.+_kallelser_att_svara_pa$') %}
+          {% set ns.per_person = dict(ns.per_person, **(s.attributes.per_person or {})) %}
+        {% endfor %}
+        {{ ns.per_person }}
+    condition:
+      - condition: template
+        value_template: "{{ totalt.values() | map('int') | sum > 0 }}"
+    action:
+      - action: notify.mobile_app_din_telefon
+        data:
+          title: "Obesvarade kallelser"
+          message: >
+            {% for namn, antal in totalt.items() if antal | int > 0 %}
+            {{ namn }}: {{ antal }}
+            {% endfor %}
+    mode: single
+```
+
+Byt `notify.mobile_app_din_telefon` mot din egen notify-tjänst.
 
 ## Felsökning
+
+- **Lösenordet eller personnyckeln slutar fungera:** Home Assistant ber dig logga in igen automatiskt (aviseringen *Autentisera igen*). Formuläret visar vilken inloggning det gäller. Ange det nya lösenordet eller den nya personnyckeln, så laddas integrationen om.
 
 Aktivera debug-loggning i `configuration.yaml`:
 
@@ -212,7 +285,7 @@ Vid inloggning med användarnamn och lösenord har aktiviteter inom 7 dagar äve
 
 ## Kalender
 
-Kalendern visar aktiviteter ett helt säsongsfönster framåt, cirka 180 dagar. Vid webbinloggning läses närvaro och kallelsedetaljer bara för de aktiviteter/serier som ligger inom 4 veckor, eftersom vardera kräver ett eget anrop. Längre fram visas kalenderhändelsen utan antal anmälda, och kallelsedatumet kommer då från aktivitetssidans egna uppgifter istället för utskickslistan (något mindre exakt, men kräver inget extra anrop).
+Kalendern visar aktiviteter 180 dagar framåt som standard. Ändra det under integrationens *Konfigurera*, 14–365 dagar. Ett kortare fönster ger färre sidhämtningar (en per månad). Vid webbinloggning läses närvaro och kallelsedetaljer bara för de aktiviteter/serier som ligger inom 4 veckor, eftersom vardera kräver ett eget anrop. Längre fram visas kalenderhändelsen utan antal anmälda, och kallelsedatumet kommer då från aktivitetssidans egna uppgifter istället för utskickslistan (något mindre exakt, men kräver inget extra anrop).
 
 Kallelse och antal anmälda visas i kalenderhändelsens beskrivning när de är kända. Kallelsedatum, mottagare och planerade automatiska kallelser läses från sajtens utskickslista per serie (`inviteRows`) när aktiviteten ligger inom 4 veckor, annars från serien på aktivitetssidan. Visas ingen kallelse har den inte registrerats där.
 
@@ -221,6 +294,7 @@ Kallelse och antal anmälda visas i kalenderhändelsens beskrivning när de är 
 Två testsviter, som körs var för sig:
 
 - `tests/` – snabba enhetstester där Home Assistant ersätts av stubbar. Körs med `uv sync --group test && uv run pytest`.
+- `scripts/live_check.py` – kontrollerar varje månad (arbetsflödet *Svenskalag live check*, går också att köra för hand) att de publika sidorna integrationen läser fortfarande ser ut som väntat: föreningssökningen, en förenings laglista, en lagkalender (idrott och typfilter) och att sidor utan inloggning inte ser inloggade ut. Ingen inloggning och inga hemligheter. Kör lokalt med `python scripts/live_check.py` (kräver aiohttp).
 - `tests_ha/` – integrationstester mot en riktig Home Assistant via [pytest-homeassistant-custom-component](https://github.com/MatthewFlamm/pytest-homeassistant-custom-component): config flow, reauth, options, lag (subentries), uppsättning av posten, entiteter, statistik, felhantering och repairs. Kräver en nyare Python (se `tests.yml`):
 
   ```bash
