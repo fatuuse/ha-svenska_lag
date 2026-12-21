@@ -36,6 +36,17 @@ TOKEN_ENTRY_ID = "01TESTENTRY00000000000000AB"
 
 
 @pytest.fixture(autouse=True)
+def mock_bluetooth_adapters() -> Generator[None]:
+    """Replace the harness's Bluetooth fixture; this integration has no Bluetooth.
+
+    The harness patches habluetooth.util.recover_adapter in every test, and
+    newer habluetooth releases no longer have it, so every test failed at
+    setup. A same-named fixture here takes precedence over the plugin's.
+    """
+    yield
+
+
+@pytest.fixture(autouse=True)
 def auto_setup(recorder_mock: Any, enable_custom_integrations: None) -> None:
     """Every test needs both.
 
