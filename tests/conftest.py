@@ -20,6 +20,7 @@ from __future__ import annotations
 
 import sys
 import types
+from dataclasses import dataclass
 from datetime import UTC, datetime
 
 
@@ -181,10 +182,13 @@ def _install_shared_stubs() -> None:
 
     entity_mod = types.ModuleType("homeassistant.helpers.entity")
 
+    @dataclass(frozen=True, kw_only=True)
     class EntityDescription:
-        def __init__(self, **kwargs):
-            for key, value in kwargs.items():
-                setattr(self, key, value)
+        # Like the real class: a frozen dataclass that subclasses can extend.
+        key: str
+        translation_key: str | None = None
+        device_class: str | None = None
+        entity_registry_enabled_default: bool = True
 
     entity_mod.EntityDescription = EntityDescription
 

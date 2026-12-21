@@ -11,6 +11,7 @@ from __future__ import annotations
 import pathlib
 import sys
 import types
+from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
 
 ROOT = pathlib.Path(__file__).resolve().parents[1]
@@ -62,10 +63,13 @@ def _install_ha_stubs() -> types.ModuleType:
     helpers = types.ModuleType("homeassistant.helpers")
     entity_mod = types.ModuleType("homeassistant.helpers.entity")
 
+    @dataclass(frozen=True, kw_only=True)
     class EntityDescription:
-        def __init__(self, **kwargs):
-            for key, value in kwargs.items():
-                setattr(self, key, value)
+        # Like the real class: a frozen dataclass that subclasses can extend.
+        key: str
+        translation_key: str | None = None
+        device_class: str | None = None
+        entity_registry_enabled_default: bool = True
 
     entity_mod.EntityDescription = EntityDescription
 
@@ -162,6 +166,11 @@ def _activity(**overrides) -> dict:
 
 
 # --- _gathering_event -----------------------------------------------------
+
+
+def test_calendar_description_has_initial_color():
+    # Newer Home Assistant reads this when the calendar is registered.
+    assert cal.ACTIVITIES.initial_color is None
 
 
 def test_gathering_event_created_when_before_start():
@@ -330,6 +339,7 @@ def test_event_property_returns_match_after_gathering_ends():
 
 
 _TESTS = [
+    test_calendar_description_has_initial_color,
     test_gathering_event_created_when_before_start,
     test_gathering_event_none_when_missing,
     test_gathering_event_none_when_not_before_start,
