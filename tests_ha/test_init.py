@@ -342,6 +342,23 @@ async def test_login_rejected_later_starts_reauth(
     assert [f["context"]["source"] for f in flows] == [SOURCE_REAUTH]
 
 
+async def test_each_team_gets_a_calendar(
+    hass: HomeAssistant, mock_web_client: AsyncMock, web_entry: MockConfigEntry
+) -> None:
+    """Regression: newer HA reads initial_color from the calendar description."""
+    await _setup(hass, web_entry)
+    (subentry_id,) = web_entry.subentries
+    registry = er.async_get(hass)
+    entity_id = registry.async_get_entity_id(
+        "calendar", DOMAIN, f"{subentry_id}_activities"
+    )
+    assert entity_id is not None
+    entry = registry.async_get(entity_id)
+    assert entry is not None
+    assert entry.device_id is not None
+    assert hass.states.get(entity_id) is not None
+
+
 async def test_calendar_range_follows_days_ahead_option(
     hass: HomeAssistant, mock_web_client: AsyncMock, web_entry: MockConfigEntry
 ) -> None:
