@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from dataclasses import dataclass
 from datetime import datetime
 
 from homeassistant.components.calendar import CalendarEntity, CalendarEvent
@@ -14,7 +15,20 @@ from homeassistant.util import dt as dt_util
 from .entity import SvenskalagEntity
 from .models import Activity
 
-ACTIVITIES = EntityDescription(
+
+@dataclass(frozen=True, kw_only=True)
+class SvenskalagCalendarDescription(EntityDescription):
+    """Calendar description with the fields CalendarEntity reads.
+
+    Newer Home Assistant reads entity_description.initial_color when the
+    calendar is registered (CalendarEntityDescription). That class is missing
+    in the oldest supported release, so the field is declared here instead.
+    """
+
+    initial_color: str | None = None
+
+
+ACTIVITIES = SvenskalagCalendarDescription(
     key="activities",
     translation_key="activities",
 )
