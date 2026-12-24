@@ -46,7 +46,15 @@ async def async_setup_entry(
         )
 
 
-def _to_event(activity: Activity) -> CalendarEvent:
+def _short_datetime(value: datetime) -> str:
+    """Local "14/12 20:59". Built by hand: %-d is a glibc extension and
+    Home Assistant OS runs on musl, where it isn't guaranteed."""
+    local = dt_util.as_local(value)
+    return f"{local.day}/{local.month} {local:%H:%M}"
+
+
+def _to_event(activity: Activity, own_team: str | None = None) -> CalendarEvent:
+    """One activity as an event. own_team: this calendar's team, left out of the text."""
     title = activity["title"] or activity["type"] or "Aktivitet"
     if activity["cancelled"]:
         title = f"[Inställd] {title}"
@@ -54,11 +62,17 @@ def _to_event(activity: Activity) -> CalendarEvent:
         title = f"[Flyttad] {title}"
 
     lines: list[str] = []
-    if activity["team"]:
+    # The calendar already belongs to its team; only name another team.
+    if activity["team"] and activity["team"] != own_team:
         lines.append(f"Lag: {activity['team']}")
     if activity["opponent"]:
         lines.append(f"Motståndare: {activity['opponent']}")
-    if activity["gathering_at"]:
+    # Only a gathering before the start says anything beyond the start time.
+    if (
+        activity["gathering_at"]
+        and activity["start"]
+        and activity["gathering_at"] < activity["start"]
+    ):
         lines.append(
             f"Samling: {dt_util.as_local(activity['gathering_at']).strftime('%H:%M')}"
         )
@@ -66,14 +80,12 @@ def _to_event(activity: Activity) -> CalendarEvent:
         lines.append(f"Samlingsplats: {activity['gathering_location']}")
     # Only what is known. A missing invitation date does not prove no invitation was sent.
     if activity["invited_at"]:
-        sent = dt_util.as_local(activity["invited_at"]).strftime("%d %b %H:%M")
+        sent = _short_datetime(activity["invited_at"])
         recipients = activity["recipients"]
         suffix = f" till {recipients} st" if recipients is not None else ""
         lines.append(f"Kallelse skickad {sent}{suffix}")
     elif activity["planned_invite_at"]:
-        planned = dt_util.as_local(activity["planned_invite_at"]).strftime(
-            "%d %b %H:%M"
-        )
+        planned = _short_datetime(activity["planned_invite_at"])
         lines.append(f"Kallelse planerad {planned}")
     if activity["attending_count"] is not None:
         lines.append(f"Anmälda: {activity['attending_count']}")
@@ -123,11 +135,13 @@ def _gathering_event(activity: Activity) -> CalendarEvent | None:
     )
 
 
-def _activity_events(activity: Activity) -> list[CalendarEvent]:
+def _activity_events(
+    activity: Activity, own_team: str | None = None
+) -> list[CalendarEvent]:
     """All calendar events for one activity: an optional gathering event, then the activity."""
     gathering_event = _gathering_event(activity)
     events = [gathering_event] if gathering_event else []
-    events.append(_to_event(activity))
+    events.append(_to_event(activity, own_team))
     return events
 
 
@@ -140,7 +154,9 @@ class SvenskalagCalendar(SvenskalagEntity, CalendarEntity):
         candidates: list[CalendarEvent] = []
         for activity in self.coordinator.data.activities:
             if activity["end"] and activity["end"] >= now:
-                candidates.extend(_activity_events(activity))
+                candidates.extend(
+                    _activity_events(activity, self.coordinator.team_slug)
+                )
         upcoming = sorted(
             (event for event in candidates if event.end >= now),
             key=lambda event: event.start,
@@ -159,7 +175,7 @@ class SvenskalagCalendar(SvenskalagEntity, CalendarEntity):
                 continue
             events.extend(
                 event
-                for event in _activity_events(activity)
+                for event in _activity_events(activity, self.coordinator.team_slug)
                 if event.start and start_date <= event.start < end_date
             )
         return events

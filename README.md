@@ -174,7 +174,7 @@ automation:
           title: "Kallelse saknas"
           message: >
             {% for a in state_attr('binary_sensor.svenskalag_kallelse_saknas', 'activities') %}
-            {{ a.title }} ({{ as_datetime(a.start).strftime('%-d %B kl. %H:%M') }})
+            {{ a.title }} ({{ as_datetime(a.start).strftime('%d/%m kl. %H:%M') }})
             {% endfor %}
     mode: single
 ```

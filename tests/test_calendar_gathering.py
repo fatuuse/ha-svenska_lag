@@ -173,6 +173,32 @@ def test_calendar_description_has_initial_color():
     assert cal.ACTIVITIES.initial_color is None
 
 
+def test_own_team_is_left_out_of_the_description():
+    activity = _activity(team="exempelklubb-innebandy-p2015")
+    own = cal._to_event(activity, "exempelklubb-innebandy-p2015")
+    assert "Lag:" not in (own.description or "")
+    other = cal._to_event(activity, "exempelklubb-innebandy-p2014")
+    assert "Lag: exempelklubb-innebandy-p2015" in (other.description or "")
+
+
+def test_gathering_line_only_when_before_start():
+    start = datetime(2026, 12, 1, 18, 0, tzinfo=UTC)
+    same = cal._to_event(_activity(start=start, gathering_at=start))
+    assert "Samling:" not in (same.description or "")
+    earlier = cal._to_event(
+        _activity(start=start, gathering_at=start - timedelta(minutes=30))
+    )
+    assert "Samling: 17:30" in (earlier.description or "")
+
+
+def test_invitation_date_is_numeric():
+    activity = _activity(
+        invited_at=datetime(2026, 12, 14, 20, 59, tzinfo=UTC), recipients=26
+    )
+    description = cal._to_event(activity).description or ""
+    assert "Kallelse skickad 14/12 20:59 till 26 st" in description
+
+
 def test_gathering_event_created_when_before_start():
     start = datetime(2026, 12, 1, 18, 0, tzinfo=UTC)
     gathering_at = start - timedelta(minutes=30)
@@ -255,8 +281,9 @@ class _FakeData:
 
 
 class _FakeCoordinator:
-    def __init__(self, activities):
+    def __init__(self, activities, team_slug=None):
         self.data = _FakeData(activities)
+        self.team_slug = team_slug
 
 
 def _make_calendar(activities):
@@ -339,6 +366,9 @@ def test_event_property_returns_match_after_gathering_ends():
 
 
 _TESTS = [
+    test_own_team_is_left_out_of_the_description,
+    test_gathering_line_only_when_before_start,
+    test_invitation_date_is_numeric,
     test_calendar_description_has_initial_color,
     test_gathering_event_created_when_before_start,
     test_gathering_event_none_when_missing,

@@ -38,7 +38,8 @@ class SvenskalagEntity(CoordinatorEntity[SvenskalagCoordinator]):
         team = coordinator.team_slug or coordinator.data.person_name
         self._attr_device_info = DeviceInfo(
             identifiers={(DOMAIN, coordinator.stats_key)},
-            name=f"Svenskalag {team}",
+            # Device names can't be translated; the brand alone is the fallback.
+            name=f"Svenskalag {team}" if team else "Svenskalag",
             manufacturer="Svenskalag",
             entry_type=DeviceEntryType.SERVICE,
         )

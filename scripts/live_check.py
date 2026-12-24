@@ -61,10 +61,12 @@ def _load_package() -> types.ModuleType:
     package = types.ModuleType("svenskalag")
     package.__path__ = [str(PKG_DIR)]
     sys.modules["svenskalag"] = package
+    importlib.import_module("svenskalag.web_search")
     return importlib.import_module("svenskalag.web_client")
 
 
 wc = _load_package()
+search = sys.modules["svenskalag.web_search"]
 
 
 class CheckFailed(Exception):
@@ -81,7 +83,7 @@ async def _get(session: aiohttp.ClientSession, url: str) -> tuple[str, str]:
 async def check_search(session: aiohttp.ClientSession) -> list[dict]:
     for query in SEARCH_QUERIES:
         try:
-            clubs = await wc.async_search_clubs(session, query)
+            clubs = await search.async_search_clubs(session, query)
         except wc.SvenskalagError as err:
             raise CheckFailed(f"Föreningssökningen: {err}") from err
         if clubs:
