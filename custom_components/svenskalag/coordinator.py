@@ -45,7 +45,7 @@ _LOGGER = logging.getLogger(__name__)
 class SvenskalagData:
     """Processed data shared by all entities."""
 
-    person_name: str
+    person_name: str | None
     team_id: int | None = None
     activities: list[Activity] = field(default_factory=list)
     next_activity: Activity | None = None
@@ -401,7 +401,7 @@ class SvenskalagCoordinator(DataUpdateCoordinator[SvenskalagData]):
             " ".join(
                 p for p in (person.get("firstName"), person.get("lastName")) if p
             ).strip()
-            or "Okänd"
+            or None
         )
 
         activities = sorted(

@@ -7,6 +7,7 @@ Person key (API) logins are single entries without teams.
 
 from __future__ import annotations
 
+import hashlib
 from typing import Any, Final
 
 import aiohttp
@@ -48,7 +49,8 @@ from .const import (
     MISSING_INVITE_WINDOW_DAYS,
     SUBENTRY_TYPE_TEAM,
 )
-from .web_client import SvenskalagWebClient, async_search_clubs
+from .web_client import SvenskalagWebClient
+from .web_search import async_search_clubs
 
 STEP_TOKEN_SCHEMA = vol.Schema({vol.Required(CONF_TOKEN): str})
 
@@ -123,10 +125,25 @@ def _default_team_name(slug: str) -> str:
     return last.capitalize()
 
 
-def _person_name(raw: dict[str, Any]) -> str:
+def _person_name(raw: dict[str, Any]) -> str | None:
     person = raw.get("person") or {}
     name = " ".join(p for p in (person.get("firstName"), person.get("lastName")) if p)
-    return name.strip() or "Okänd"
+    return name.strip() or None
+
+
+def _token_unique_id(name: str | None, token: str) -> str:
+    """The person's name, as before; a short hash of the key when it has none.
+
+    The hash keeps nameless logins apart without storing the key itself.
+    """
+    if name:
+        return name.lower()
+    return f"token-{hashlib.sha256(token.encode()).hexdigest()[:16]}"
+
+
+def _token_entry_title(name: str | None) -> str:
+    """Entry titles can't be translated, so fall back to the brand alone."""
+    return f"Svenskalag – {name}" if name else "Svenskalag"
 
 
 async def _async_check_login(
@@ -401,10 +418,10 @@ class SvenskalagConfigFlow(
             except SvenskalagError:
                 errors["base"] = "cannot_connect"
             else:
-                await self.async_set_unique_id(name.lower())
+                await self.async_set_unique_id(_token_unique_id(name, token))
                 self._abort_if_unique_id_configured()
                 return self.async_create_entry(
-                    title=f"Svenskalag – {name}",
+                    title=_token_entry_title(name),
                     data={CONF_TOKEN: token},
                 )
         return self.async_show_form(
@@ -459,7 +476,7 @@ class SvenskalagConfigFlow(
     def _get_reauth_entry(self) -> ConfigEntry:
         return self.hass.config_entries.async_get_entry(self.context["entry_id"])
 
-    async def _async_validate_token(self, token: str) -> str:
+    async def _async_validate_token(self, token: str) -> str | None:
         api = SvenskalagApi(async_get_clientsession(self.hass), token)
         today = dt_util.now().date()
         raw = await api.async_get_my_activities(today, today)

@@ -53,6 +53,8 @@ def _load_web_client():
 
 
 wc = _load_web_client()
+# Bracket scanning lives in web_pages; loaded with web_client above.
+pages = sys.modules["svenskalag.web_pages"]
 
 
 def _page(script: str) -> str:
@@ -193,11 +195,11 @@ def test_unclosed_string_returns_none_count():
 
 def test_find_matching_bracket_ignores_brackets_in_strings():
     text = '[ "a]b", [1, 2] ]'
-    assert wc._find_matching_bracket(text, 0) == len(text) - 1
+    assert pages._find_matching_bracket(text, 0) == len(text) - 1
 
 
 def test_count_top_level_entries_ignores_nested_commas():
-    assert wc._count_top_level_entries('{a: 1, b: 2}, [1, 2, 3], "x, y"') == 3
+    assert pages._count_top_level_entries('{a: 1, b: 2}, [1, 2, 3], "x, y"') == 3
 
 
 # --- Link parsing ------------------------------------------------------------
@@ -423,7 +425,7 @@ def test_breakdown_handles_commas_and_escaped_quotes_in_strings():
 
 
 def test_split_top_level_keeps_nested_commas_together():
-    entries = wc._split_top_level("{a: 1, b: [1, 2]}, {a: 2, b: []}")
+    entries = pages._split_top_level("{a: 1, b: [1, 2]}, {a: 2, b: []}")
     assert len(entries) == 2
 
 

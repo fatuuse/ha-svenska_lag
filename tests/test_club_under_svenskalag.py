@@ -18,6 +18,7 @@ import test_config_flow_naming
 
 cf = test_config_flow_naming.cf
 wc = importlib.import_module("svenskalag.web_client")
+search = importlib.import_module("svenskalag.web_search")
 
 CLUB_PAGE = """
 <html><head><title>Exempel Scoutk&#229;r</title></head><body>
@@ -148,7 +149,7 @@ SEARCH_PAYLOAD = {
 
 
 def test_search_payload_is_decoded():
-    assert wc._parse_club_search(SEARCH_PAYLOAD) == [
+    assert search._parse_club_search(SEARCH_PAYLOAD) == [
         {
             "slug": "exempelscout",
             "name": "Exempel Scoutkår",
@@ -165,19 +166,19 @@ def test_search_payload_is_decoded():
 
 
 def test_decoder_handles_refs_and_constants():
-    root = wc._decode_sveltekit([{"a": 1, "b": -1, "c": 2}, [3, 3], "x", "y"])
+    root = search._decode_sveltekit([{"a": 1, "b": -1, "c": 2}, [3, 3], "x", "y"])
     assert root == {"a": ["y", "y"], "b": None, "c": "x"}
 
 
 def test_search_ignores_odd_payloads_and_bad_slugs():
-    assert wc._parse_club_search({"nodes": [{"type": "data", "data": [5]}]}) == []
-    assert wc._parse_club_search("nej") == []
+    assert search._parse_club_search({"nodes": [{"type": "data", "data": [5]}]}) == []
+    assert search._parse_club_search("nej") == []
     bad = {
         "nodes": [
             {"type": "data", "data": [{"results": 1}, [2], {"userName": 3}, "../evil"]}
         ]
     }
-    assert wc._parse_club_search(bad) == []
+    assert search._parse_club_search(bad) == []
 
 
 def test_search_with_no_hits_and_a_leading_filter_node():
@@ -190,9 +191,9 @@ def test_search_with_no_hits_and_a_leading_filter_node():
             {"type": "data", "data": [{"results": 1, "totalCount": 2}, [], 0]},
         ],
     }
-    assert wc._parse_club_search(payload) == []
+    assert search._parse_club_search(payload) == []
     payload["nodes"][2] = SEARCH_PAYLOAD["nodes"][1]
-    assert [c["slug"] for c in wc._parse_club_search(payload)] == [
+    assert [c["slug"] for c in search._parse_club_search(payload)] == [
         "exempelscout",
         "exempelif",
     ]
@@ -224,7 +225,7 @@ class _Session:
 
 def test_search_calls_the_public_json_once():
     session = _Session()
-    clubs = asyncio.run(wc.async_search_clubs(session, "exempel å"))
+    clubs = asyncio.run(search.async_search_clubs(session, "exempel å"))
     assert [c["slug"] for c in clubs] == ["exempelscout", "exempelif"]
     assert session.urls == [
         (

@@ -182,7 +182,30 @@ def test_team_schema_builds_a_dropdown_from_available_teams() -> None:
     assert config["custom_value"] is True
 
 
+def test_person_name_without_name_is_none():
+    assert cf._person_name({"person": {}}) is None
+    assert cf._person_name({"person": {"firstName": "Test", "lastName": "Person"}}) == (
+        "Test Person"
+    )
+
+
+def test_token_entry_title_falls_back_to_brand():
+    assert cf._token_entry_title("Test Person") == "Svenskalag – Test Person"
+    assert cf._token_entry_title(None) == "Svenskalag"
+
+
+def test_token_unique_id():
+    assert cf._token_unique_id("Test Person", "slc_abc") == "test person"
+    nameless = cf._token_unique_id(None, "slc_abc")
+    assert nameless.startswith("token-")
+    assert "slc_abc" not in nameless
+    assert nameless != cf._token_unique_id(None, "slc_def")
+
+
 _TESTS = [
+    test_person_name_without_name_is_none,
+    test_token_entry_title_falls_back_to_brand,
+    test_token_unique_id,
     test_default_name_splits_repeated_sport_prefix,
     test_default_name_with_different_sport_and_code,
     test_default_name_prefix_with_no_suffix,
