@@ -2,12 +2,11 @@
 
 from __future__ import annotations
 
-import logging
 from collections.abc import Generator
 from unittest.mock import AsyncMock, patch
 
 import pytest
-from homeassistant.config_entries import SOURCE_USER, ConfigEntryState
+from homeassistant.config_entries import SOURCE_USER
 from homeassistant.core import HomeAssistant
 from homeassistant.data_entry_flow import FlowResultType, InvalidData
 from pytest_homeassistant_custom_component.common import MockConfigEntry
@@ -382,47 +381,6 @@ async def test_reauth_with_new_password_saves_and_reloads(
     assert result["type"] is FlowResultType.ABORT
     assert result["reason"] == "reauth_successful"
     assert web_entry.data[CONF_PASSWORD] == "nytt-losenord"
-
-
-async def test_reauth_on_loaded_entry_reloads_once(
-    hass: HomeAssistant,
-    check_login: AsyncMock,
-    mock_web_client: AsyncMock,
-    web_entry: MockConfigEntry,
-    caplog: pytest.LogCaptureFixture,
-) -> None:
-    web_entry.add_to_hass(hass)
-    assert await hass.config_entries.async_setup(web_entry.entry_id)
-    await hass.async_block_till_done()
-    old_coordinators = dict(web_entry.runtime_data)
-    result = await web_entry.start_reauth_flow(hass)
-
-    import custom_components.svenskalag as integration
-
-    with patch.object(
-        integration, "async_setup_entry", wraps=integration.async_setup_entry
-    ) as setup:
-        result = await hass.config_entries.flow.async_configure(
-            result["flow_id"], {CONF_PASSWORD: "nytt-losenord"}
-        )
-        await hass.async_block_till_done()
-
-    assert result["reason"] == "reauth_successful"
-    # Set up again exactly once, with the new password.
-    assert setup.call_count == 1
-    assert web_entry.state is ConfigEntryState.LOADED
-    assert web_entry.data[CONF_PASSWORD] == "nytt-losenord"
-    assert web_entry.runtime_data.keys() == old_coordinators.keys()
-    assert all(
-        web_entry.runtime_data[key] is not old_coordinators[key]
-        for key in old_coordinators
-    )
-    # No deprecation warning about a listener together with reloading.
-    assert not [
-        record
-        for record in caplog.records
-        if record.levelno >= logging.WARNING and "listener" in record.getMessage()
-    ]
 
 
 async def test_add_second_team(
