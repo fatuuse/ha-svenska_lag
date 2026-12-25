@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import logging
 from unittest.mock import AsyncMock, patch
 
 import pytest
@@ -331,6 +332,51 @@ async def test_reload_keeps_saved_pages_of_remaining_teams(
         )
         await hass.async_block_till_done()
     assert not remove.called
+
+
+async def test_reauth_on_loaded_entry_reloads_once(
+    hass: HomeAssistant,
+    mock_web_client: AsyncMock,
+    web_entry: MockConfigEntry,
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    """Here, not in test_config_flow.py: the real setup registers the listener."""
+    await _setup(hass, web_entry)
+    old_coordinators = dict(web_entry.runtime_data)
+    result = await web_entry.start_reauth_flow(hass)
+
+    import custom_components.svenskalag as integration
+
+    with (
+        patch(
+            "custom_components.svenskalag.config_flow._async_check_login",
+            new_callable=AsyncMock,
+        ),
+        patch.object(
+            integration, "async_setup_entry", wraps=integration.async_setup_entry
+        ) as setup,
+    ):
+        result = await hass.config_entries.flow.async_configure(
+            result["flow_id"], {CONF_PASSWORD: "nytt-losenord"}
+        )
+        await hass.async_block_till_done()
+
+    assert result["reason"] == "reauth_successful"
+    # Set up again exactly once, with the new password.
+    assert setup.call_count == 1
+    assert web_entry.state is ConfigEntryState.LOADED
+    assert web_entry.data[CONF_PASSWORD] == "nytt-losenord"
+    assert web_entry.runtime_data.keys() == old_coordinators.keys()
+    assert all(
+        web_entry.runtime_data[key] is not old_coordinators[key]
+        for key in old_coordinators
+    )
+    # No deprecation warning about a listener together with reloading.
+    assert not [
+        record
+        for record in caplog.records
+        if record.levelno >= logging.WARNING and "listener" in record.getMessage()
+    ]
 
 
 # --- Errors -------------------------------------------------------------------
