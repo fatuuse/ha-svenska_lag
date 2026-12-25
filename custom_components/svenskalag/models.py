@@ -2,8 +2,9 @@
 
 from __future__ import annotations
 
+import re
 from datetime import datetime
-from typing import Any, TypedDict
+from typing import Any, Final, TypedDict
 
 
 class Activity(TypedDict):
@@ -48,3 +49,20 @@ class Activity(TypedDict):
     attending_players: int | None
     # Web client: each family member's answer, for activities within a week.
     member_replies: list[dict[str, Any]] | None
+
+
+# Calendar placeholders that say the activity doesn't happen, such as
+# "Sportlov - inget scoutmöte", "Ingen träning idag" or "Träning inställd".
+# "ingen"/"inget" must be followed by the activity word, so "Ingen anmälan
+# krävs" is still a normal activity.
+_NOT_HAPPENING_RE: Final = re.compile(
+    r"\binst(?:ä|a)ll(?:d|t|da)\b"
+    r"|\bing(?:en|et)\s+(?:scout)?(?:m(?:ö|o)te|tr(?:ä|a)ning|match|aktivitet"
+    r"|tr(?:ä|a)ff|lektion|pass)",
+    re.IGNORECASE,
+)
+
+
+def title_says_cancelled(title: str | None) -> bool:
+    """Whether the title itself says the activity doesn't happen."""
+    return bool(title and _NOT_HAPPENING_RE.search(title))

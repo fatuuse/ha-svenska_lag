@@ -47,6 +47,11 @@ def _install_ha_stubs() -> None:
     config_entries.ConfigFlowResult = ConfigFlowResult
     config_entries.ConfigSubentryFlow = ConfigSubentryFlow
     config_entries.OptionsFlow = OptionsFlow
+
+    class ConfigEntryState:
+        LOADED = "loaded"
+
+    config_entries.ConfigEntryState = ConfigEntryState
     config_entries.SubentryFlowResult = SubentryFlowResult
 
     core = types.ModuleType("homeassistant.core")

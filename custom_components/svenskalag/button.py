@@ -20,10 +20,10 @@ async def async_setup_entry(
     entry: ConfigEntry,
     async_add_entities: AddEntitiesCallback,
 ) -> None:
-    for subentry_id, coordinator in entry.runtime_data.items():
+    for coordinator in entry.runtime_data.values():
         async_add_entities(
             [RefreshDataButton(coordinator, REFRESH_DATA)],
-            config_subentry_id=subentry_id or None,
+            config_subentry_id=coordinator.subentry_id,
         )
 
 

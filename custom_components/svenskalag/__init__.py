@@ -8,16 +8,20 @@ Two kinds of config entries are supported:
 
 from __future__ import annotations
 
+import asyncio
 import logging
 
 import aiohttp
 from homeassistant.config_entries import ConfigEntry
 from homeassistant.const import Platform
 from homeassistant.core import HomeAssistant
-from homeassistant.exceptions import ConfigEntryError
+from homeassistant.exceptions import ConfigEntryAuthFailed, ConfigEntryError
 from homeassistant.helpers import config_validation as cv
 from homeassistant.helpers import issue_registry as ir
-from homeassistant.helpers.aiohttp_client import async_get_clientsession
+from homeassistant.helpers.aiohttp_client import (
+    async_create_clientsession,
+    async_get_clientsession,
+)
 from homeassistant.helpers.typing import ConfigType
 from homeassistant.loader import async_get_integration
 
@@ -30,6 +34,7 @@ from .const import (
     CONF_USERNAME,
     DOMAIN,
     ISSUE_LEGACY_ENTRY_FORMAT,
+    PERSON_KEY_COORDINATOR,
 )
 from .coordinator import SvenskalagCoordinator, async_remove_page_stores
 from .services import async_register_services
@@ -49,8 +54,21 @@ PLATFORMS: list[Platform] = [
 
 
 async def _async_update_listener(hass: HomeAssistant, entry: ConfigEntry) -> None:
-    """Reload when options change, so the new interval takes effect."""
+    """Reload when options, data or teams change.
+
+    A removed team's saved pages and login cookies are deleted after the
+    reload, once its coordinator has stopped.
+    """
+    running: dict[str, SvenskalagCoordinator] = getattr(entry, "runtime_data", {})
+    removed = [
+        coordinator
+        for key, coordinator in running.items()
+        if key != PERSON_KEY_COORDINATOR and key not in entry.subentries
+    ]
     await hass.config_entries.async_reload(entry.entry_id)
+    for coordinator in removed:
+        _LOGGER.debug("Removing saved pages of removed team %s", coordinator.team_slug)
+        await coordinator.async_remove_saved_pages()
 
 
 def _web_coordinator(
@@ -60,9 +78,10 @@ def _web_coordinator(
     team_slug: str,
     shared: SharedAccountData,
 ) -> SvenskalagCoordinator:
-    # Each team gets its own session, so cookies from one team do not affect another.
-    session = aiohttp.ClientSession(cookie_jar=aiohttp.CookieJar())
-    entry.async_on_unload(session.close)
+    # Each team gets its own cookie jar, so one team's login doesn't affect
+    # another. The session comes from Home Assistant: it shares HA's connection
+    # pool and settings and is closed by HA when the entry unloads.
+    session = async_create_clientsession(hass, cookie_jar=aiohttp.CookieJar())
     client = SvenskalagWebClient(
         session,
         entry.data[CONF_DOMAIN],
@@ -83,7 +102,9 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
 
     if CONF_TOKEN in entry.data:
         api = SvenskalagApi(async_get_clientsession(hass), entry.data[CONF_TOKEN])
-        coordinators[""] = SvenskalagCoordinator(hass, entry, api, None, None)
+        coordinators[PERSON_KEY_COORDINATOR] = SvenskalagCoordinator(
+            hass, entry, api, None, None
+        )
     elif CONF_TEAM_SLUG in entry.data:
         ir.async_create_issue(
             hass,
@@ -106,8 +127,18 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
                 hass, entry, subentry.subentry_id, subentry.data[CONF_TEAM_SLUG], shared
             )
 
-    for coordinator in coordinators.values():
-        await coordinator.async_config_entry_first_refresh()
+    # All teams at once: one slow team shouldn't hold up the others.
+    results = await asyncio.gather(
+        *(c.async_config_entry_first_refresh() for c in coordinators.values()),
+        return_exceptions=True,
+    )
+    errors = [result for result in results if isinstance(result, BaseException)]
+    if errors:
+        # A rejected login fails every team; asking for the password wins.
+        raise next(
+            (err for err in errors if isinstance(err, ConfigEntryAuthFailed)),
+            errors[0],
+        )
 
     entry.runtime_data = coordinators
     entry.async_on_unload(entry.add_update_listener(_async_update_listener))

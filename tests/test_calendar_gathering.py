@@ -127,7 +127,7 @@ cal, dt_util = _load_calendar()
 
 def _activity(**overrides) -> dict:
     start = overrides.pop("start", datetime(2026, 12, 1, 18, 0, tzinfo=UTC))
-    end = overrides.pop("end", start + timedelta(hours=1))
+    end = overrides.pop("end", start + timedelta(hours=1) if start else None)
     base = {
         "id": 1,
         "title": "Träning",
@@ -197,6 +197,15 @@ def test_invitation_date_is_numeric():
     )
     description = cal._to_event(activity).description or ""
     assert "Kallelse skickad 14/12 20:59 till 26 st" in description
+
+
+def test_cancelled_prefix_not_repeated_for_placeholders():
+    placeholder = cal._to_event(
+        _activity(title="Sportlov - inget scoutmöte", cancelled=True)
+    )
+    assert placeholder.summary == "Sportlov - inget scoutmöte"
+    cancelled = cal._to_event(_activity(title="Scoutmöte", cancelled=True))
+    assert cancelled.summary == "[Inställd] Scoutmöte"
 
 
 def test_gathering_event_created_when_before_start():
@@ -310,10 +319,10 @@ def test_async_get_events_returns_both_events_in_range():
     assert summaries == {"Samling: Träning", "Träning"}
 
 
-def test_async_get_events_excludes_gathering_outside_range():
+def test_async_get_events_includes_events_overlapping_the_range():
     import asyncio
 
-    # Gathering is the evening before; only the match itself falls in range.
+    # Gathering starts the evening before and runs into the asked day.
     start = datetime(2026, 12, 1, 8, 0, tzinfo=UTC)
     activity = _activity(start=start, gathering_at=start - timedelta(hours=16))
     entity = _make_calendar([activity])
@@ -327,7 +336,37 @@ def test_async_get_events_excludes_gathering_outside_range():
     )
 
     summaries = {event.summary for event in events}
-    assert summaries == {"Träning"}
+    assert summaries == {"Träning", "Samling: Träning"}
+
+
+def test_async_get_events_excludes_events_outside_the_range():
+    import asyncio
+
+    start = datetime(2026, 12, 3, 18, 0, tzinfo=UTC)
+    entity = _make_calendar([_activity(start=start)])
+    events = asyncio.run(
+        entity.async_get_events(
+            None,
+            datetime(2026, 12, 1, 0, 0, tzinfo=UTC),
+            datetime(2026, 12, 2, 0, 0, tzinfo=UTC),
+        )
+    )
+    assert events == []
+
+
+def test_missing_end_gets_a_default_length():
+    start = datetime(2026, 12, 1, 18, 0, tzinfo=UTC)
+    event = cal._to_event(_activity(start=start, end=None))
+    assert event.end == start + cal.DEFAULT_EVENT_DURATION
+    same = cal._to_event(_activity(start=start, end=start))
+    assert same.end > same.start
+
+
+def test_activity_without_start_is_skipped_by_the_event_property():
+    entity = _make_calendar(
+        [_activity(start=None, end=datetime(2099, 1, 1, tzinfo=UTC))]
+    )
+    assert entity.event is None
 
 
 # --- SvenskalagCalendar.event ------------------------------------------------
@@ -366,6 +405,7 @@ def test_event_property_returns_match_after_gathering_ends():
 
 
 _TESTS = [
+    test_cancelled_prefix_not_repeated_for_placeholders,
     test_own_team_is_left_out_of_the_description,
     test_gathering_line_only_when_before_start,
     test_invitation_date_is_numeric,
@@ -379,7 +419,10 @@ _TESTS = [
     test_activity_events_includes_gathering_and_main_event,
     test_activity_events_only_main_without_gathering,
     test_async_get_events_returns_both_events_in_range,
-    test_async_get_events_excludes_gathering_outside_range,
+    test_async_get_events_includes_events_overlapping_the_range,
+    test_async_get_events_excludes_events_outside_the_range,
+    test_missing_end_gets_a_default_length,
+    test_activity_without_start_is_skipped_by_the_event_property,
     test_event_property_returns_gathering_during_gathering_window,
     test_event_property_returns_match_after_gathering_ends,
 ]

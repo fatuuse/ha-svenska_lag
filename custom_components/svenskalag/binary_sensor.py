@@ -30,7 +30,7 @@ async def async_setup_entry(
     async_add_entities: AddEntitiesCallback,
 ) -> None:
     registry = er.async_get(hass)
-    for subentry_id, coordinator in entry.runtime_data.items():
+    for coordinator in entry.runtime_data.values():
         # Drop binary sensors from older versions so they don't linger.
         for key in REMOVED_BINARY_SENSOR_KEYS:
             if entity_id := registry.async_get_entity_id(
@@ -39,7 +39,7 @@ async def async_setup_entry(
                 registry.async_remove(entity_id)
         async_add_entities(
             [MissingInviteBinarySensor(coordinator, MISSING_INVITE)],
-            config_subentry_id=subentry_id or None,
+            config_subentry_id=coordinator.subentry_id,
         )
 
 

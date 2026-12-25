@@ -80,7 +80,14 @@ def _rows(activities: list[Activity], key: str) -> list[StatisticData]:
 def async_import_activity_stats(
     hass: HomeAssistant, stats_key: str, activities: list[Activity]
 ) -> None:
-    """Write the current values for all started activities."""
+    """Write the current values for all started activities.
+
+    Recorder is optional (after_dependencies): without it there is nowhere to
+    write, and the rest of the integration works as usual.
+    """
+    if "recorder" not in hass.config.components:
+        _LOGGER.debug("Recorder not loaded; skipping statistics")
+        return
     for suffix, key, name in _SERIES:
         rows = _rows(activities, key)
         if not rows:

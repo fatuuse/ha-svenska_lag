@@ -2,12 +2,17 @@
 
 from __future__ import annotations
 
+import asyncio
+import logging
+from collections.abc import Awaitable, Callable
 from datetime import date
-from typing import Any, Protocol, runtime_checkable
+from typing import Any, Final, Protocol, TypeVar, runtime_checkable
 
 import aiohttp
 
 from .const import API_BASE_URL, SmsRecipientType
+
+_LOGGER = logging.getLogger(__name__)
 
 
 class SvenskalagError(Exception):
@@ -16,6 +21,34 @@ class SvenskalagError(Exception):
 
 class SvenskalagAuthError(SvenskalagError):
     """The token was rejected."""
+
+
+class SvenskalagTransientError(SvenskalagError):
+    """A network error, timeout or 5xx answer: worth one more try."""
+
+
+class SiteChangedError(SvenskalagError):
+    """The pages no longer look as expected; the site has probably changed."""
+
+
+# One retry for a GET that failed on the way (network, timeout, 5xx).
+RETRY_DELAY: Final = 2.0
+
+_T = TypeVar("_T")
+
+
+async def async_get_with_retry(get: Callable[[], Awaitable[_T]], what: str) -> _T:
+    """Run a GET; on a transient error wait RETRY_DELAY seconds and try once more.
+
+    The coordinator retries a failed update later anyway; this only smooths
+    over a single dropped request without failing the whole update.
+    """
+    try:
+        return await get()
+    except SvenskalagTransientError as err:
+        _LOGGER.debug("Retrying %s after: %s", what, err)
+        await asyncio.sleep(RETRY_DELAY)
+        return await get()
 
 
 @runtime_checkable
@@ -87,6 +120,11 @@ class SvenskalagApi:
     async def _get(
         self, path: str, params: dict[str, str] | None = None
     ) -> dict[str, Any]:
+        return await async_get_with_retry(lambda: self._get_once(path, params), path)
+
+    async def _get_once(
+        self, path: str, params: dict[str, str] | None
+    ) -> dict[str, Any]:
         headers = {"Authorization": f"Bearer {self._token}"}
         try:
             async with self._session.get(
@@ -99,9 +137,15 @@ class SvenskalagApi:
                     raise SvenskalagAuthError(
                         f"Personnyckeln avvisades (HTTP {resp.status})"
                     )
+                if resp.status >= 500:
+                    raise SvenskalagTransientError(f"HTTP {resp.status} från {path}")
                 resp.raise_for_status()
                 return await resp.json()
         except SvenskalagError:
             raise
-        except (aiohttp.ClientError, TimeoutError) as err:
+        except aiohttp.ClientResponseError as err:
             raise SvenskalagError(f"Anropet till {path} misslyckades: {err}") from err
+        except (aiohttp.ClientError, TimeoutError) as err:
+            raise SvenskalagTransientError(
+                f"Anropet till {path} misslyckades: {err}"
+            ) from err

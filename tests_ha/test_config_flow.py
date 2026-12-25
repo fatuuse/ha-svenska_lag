@@ -13,6 +13,7 @@ from pytest_homeassistant_custom_component.common import MockConfigEntry
 
 from custom_components.svenskalag.api import SvenskalagAuthError, SvenskalagError
 from custom_components.svenskalag.const import (
+    CONF_ALLOW_AUTOMATIONS,
     CONF_DAYS_AHEAD,
     CONF_DOMAIN,
     CONF_MISSING_INVITE_DAYS,
@@ -382,9 +383,6 @@ async def test_reauth_with_new_password_saves_and_reloads(
     assert web_entry.data[CONF_PASSWORD] == "nytt-losenord"
 
 
-# --- Team subentry ------------------------------------------------------------
-
-
 async def test_add_second_team(
     hass: HomeAssistant, check_login: AsyncMock, web_entry: MockConfigEntry
 ) -> None:
@@ -444,7 +442,20 @@ async def test_options_flow_sets_update_hours(
         CONF_UPDATE_HOURS: 6,
         CONF_DAYS_AHEAD: 180,
         CONF_MISSING_INVITE_DAYS: 14,
+        CONF_ALLOW_AUTOMATIONS: False,
     }
+
+
+async def test_options_flow_allows_automations(
+    hass: HomeAssistant, token_entry: MockConfigEntry
+) -> None:
+    token_entry.add_to_hass(hass)
+    result = await hass.config_entries.options.async_init(token_entry.entry_id)
+    result = await hass.config_entries.options.async_configure(
+        result["flow_id"], {CONF_UPDATE_HOURS: 12, CONF_ALLOW_AUTOMATIONS: True}
+    )
+    assert result["type"] is FlowResultType.CREATE_ENTRY
+    assert token_entry.options[CONF_ALLOW_AUTOMATIONS] is True
 
 
 async def test_options_flow_sets_windows(

@@ -12,6 +12,7 @@ from datetime import time as time_of_day
 from html.parser import HTMLParser
 from typing import Any, Final
 
+from .api import SvenskalagError
 from .web_pages import (
     _SCRIPT_RE,
     _count_top_level_entries,
@@ -20,6 +21,18 @@ from .web_pages import (
     _find_matching_bracket,
     _split_top_level,
 )
+
+
+class ReplyNotInvited(SvenskalagError):
+    """No one on the account is invited to the activity, so there is no one to answer for."""
+
+
+class ReplyPersonNotFound(SvenskalagError):
+    """The named person isn't among those on the account invited to the activity."""
+
+    def __init__(self, names: list[str]) -> None:
+        super().__init__("Personen finns inte bland de kallade")
+        self.names = names
 
 
 class _MemberReplyParser(HTMLParser):
@@ -170,6 +183,18 @@ def _parse_member_replies(html_text: str) -> list[dict[str, Any]]:
     parser = _MemberReplyParser()
     parser.feed(html_text[: cut.start()] if cut else html_text)
     return parser.members
+
+
+def _pick_member(members: list[dict[str, Any]], person: str | None) -> dict[str, Any]:
+    """The family member to answer for: by name, or the only one invited."""
+    if person:
+        wanted = person.strip().casefold()
+        for member in members:
+            if member["name"].strip().casefold() == wanted:
+                return member
+    elif len(members) == 1:
+        return members[0]
+    raise ReplyPersonNotFound([m["name"] for m in members])
 
 
 _ATTENDING_MEMBERS_RE = re.compile(

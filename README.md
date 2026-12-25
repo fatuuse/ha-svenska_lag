@@ -1,6 +1,6 @@
 # Svenskalag för Home Assistant
 
-Read-only integration mot Svenskalags officiella API. Hämtar dina kommande aktiviteter (träningar, matcher, m.m.) och visar dem i Home Assistant.
+Hämtar lagens kommande aktiviteter (träningar, matcher, möten m.m.) från Svenskalag och visar dem i Home Assistant, via personnyckelns API eller med användarnamn och lösenord. Aktiviteter, kalender och sensorer läses bara. Tjänsterna för att skicka SMS och svara på kallelser skickar något till föreningen och kräver inloggning med användarnamn och lösenord (se *Vem får köra tjänsterna*).
 
 ## Entiteter
 
@@ -12,6 +12,7 @@ Read-only integration mot Svenskalags officiella API. Hämtar dina kommande akti
 | Poäng (aktuell säsong) | Sensor | Poäng i den aktuella säsongen, från lagets egen statistiksida. Matcher, vinster, oavgjorda, förluster, segrar efter förlängning och målskillnad som attribut. Okänt innan säsongen har någon poäng. |
 | Nästa möte | Sensor (timestamp) | Starttid för nästa möte (typ Möten), med detaljer som attribut. |
 | Nästa tävling | Sensor (timestamp) | Starttid för nästa tävling (typ Tävlingar, ej matcher), med detaljer som attribut. |
+| Obesvarade kallelser | Sensor | Antal kommande kallelser som väntar på svar. Med personnyckel: ditt eget svar saknas och svarstiden har inte gått ut. Med användarnamn och lösenord: någon i familjen står som *Ej svarat* på en aktivitet inom 7 dagar (attributet `unanswered` visar vem). Varje aktivitet har `activity_id`, som kan skickas till `svenskalag.reply`. |
 | Aktiviteter | Kalender | Alla aktiviteter i Home Assistants kalender, inställda och flyttade markeras i titeln. |
 
 ### Sensorer efter typ av lag
@@ -253,6 +254,40 @@ automation:
 
 Byt `notify.mobile_app_din_telefon` mot din egen notify-tjänst.
 
+## Tjänst: svara på kallelse
+
+`svenskalag.reply` svarar på en kallelse för någon på kontot, på samma sätt som knapparna *Kommer* och *Kan ej* på aktivitetssidan. Kräver inloggning med användarnamn och lösenord.
+
+| Fält | Beskrivning |
+|---|---|
+| `device_id` | Laget aktiviteten hör till. |
+| `activity_id` | Aktivitetens id, attributet `activity_id` på aktivitetssensorerna (till exempel *Nästa träning*). |
+| `response` | `attending` (kommer), `not_attending` (kan ej) eller `no_reply` (ta tillbaka svaret). |
+| `person` | Namnet som det står i `member_replies`. Kan utelämnas när bara en person på kontot är kallad. |
+| `comment` | Valfri kommentar till ledarna, högst 100 tecken. |
+| `confirm` | Måste vara `true`. Svaret skickas till föreningen i kontots namn. |
+
+Vem som får köra den beskrivs under *Vem får köra tjänsterna* nedan. Efter svaret läses lagets svarsruta om, och `member_replies` uppdateras direkt utan en full hämtning.
+
+```yaml
+action: svenskalag.reply
+data:
+  device_id: <lagets enhet>
+  activity_id: "{{ state_attr('sensor.svenskalag_ib_p15_nasta_traning', 'activity_id') }}"
+  person: Test Barn
+  response: attending
+  confirm: true
+```
+
+## Vem får köra tjänsterna
+
+`svenskalag.send_sms` och `svenskalag.reply` skickar något till föreningen i kontots namn, så de kräver två saker:
+
+- **Vem:** ett anrop från en inloggad användare måste komma från en administratör i Home Assistant, till exempel en knapp i en instrumentpanel, ett skript som administratören kör eller *Utvecklarverktyg › Åtgärder*. En automation som startar av sig själv (på en tid eller en sensor) har ingen användare och nekas, om inte inloggningen tillåter det: slå på **Tillåt tjänster från automationer** under integrationens *Konfigurera*. Inställningen gäller per inloggning och är avstängd från början. Anrop från en inloggad användare som inte är administratör nekas alltid.
+- **`confirm: true`** i varje anrop.
+
+Tänk på att en felaktig automation kan förbruka lagets SMS-kvot eller svara fel på kallelser. Begränsa automationen, till exempel med ett villkor eller `mode: single`.
+
 ## Felsökning
 
 - **Lösenordet eller personnyckeln slutar fungera:** Home Assistant ber dig logga in igen automatiskt (aviseringen *Autentisera igen*). Formuläret visar vilken inloggning det gäller. Ange det nya lösenordet eller den nya personnyckeln, så laddas integrationen om.
@@ -287,6 +322,8 @@ Vid inloggning med användarnamn och lösenord har aktiviteter inom 7 dagar äve
 
 Kalendern visar aktiviteter 180 dagar framåt som standard. Ändra det under integrationens *Konfigurera*, 14–365 dagar. Ett kortare fönster ger färre sidhämtningar (en per månad). Vid webbinloggning läses närvaro och kallelsedetaljer bara för de aktiviteter/serier som ligger inom 4 veckor, eftersom vardera kräver ett eget anrop. Längre fram visas kalenderhändelsen utan antal anmälda, och kallelsedatumet kommer då från aktivitetssidans egna uppgifter istället för utskickslistan (något mindre exakt, men kräver inget extra anrop).
 
+Platshållare i kalendern som säger att aktiviteten inte blir av, till exempel *Sportlov – inget scoutmöte*, *Ingen träning* eller *Träning inställd*, räknas som inställda. De visas i kalendern men räknas inte som nästa möte, träning eller aktivitet.
+
 Kallelse och antal anmälda visas i kalenderhändelsens beskrivning när de är kända. Kallelsedatum, mottagare och planerade automatiska kallelser läses från sajtens utskickslista per serie (`inviteRows`) när aktiviteten ligger inom 4 veckor, annars från serien på aktivitetssidan. Visas ingen kallelse har den inte registrerats där.
 
 ## Utveckling och tester
@@ -294,6 +331,7 @@ Kallelse och antal anmälda visas i kalenderhändelsens beskrivning när de är 
 Två testsviter, som körs var för sig:
 
 - `tests/` – snabba enhetstester där Home Assistant ersätts av stubbar. Körs med `uv sync --group test && uv run pytest`.
+- `scripts/release_notes.py` – plockar ut versionens avsnitt ur `CHANGELOG.md` till releasens anteckningar. Körs av `release.yml` efter att zippen laddats upp. Rubriken kan vara `## 0.3.8`, `## v0.3.8` eller `## [0.3.8] - datum`. Saknas filen eller avsnittet behålls GitHubs automatiska anteckningar.
 - `scripts/live_check.py` – kontrollerar varje månad (arbetsflödet *Svenskalag live check*, går också att köra för hand) att de publika sidorna integrationen läser fortfarande ser ut som väntat: föreningssökningen, en förenings laglista, en lagkalender (idrott och typfilter) och att sidor utan inloggning inte ser inloggade ut. Ingen inloggning och inga hemligheter. Kör lokalt med `python scripts/live_check.py` (kräver aiohttp).
 - `tests_ha/` – integrationstester mot en riktig Home Assistant via [pytest-homeassistant-custom-component](https://github.com/MatthewFlamm/pytest-homeassistant-custom-component): config flow, reauth, options, lag (subentries), uppsättning av posten, entiteter, statistik, felhantering och repairs. Kräver en nyare Python (se `tests.yml`):
 

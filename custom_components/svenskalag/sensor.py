@@ -165,7 +165,7 @@ async def async_setup_entry(
     async_add_entities: AddEntitiesCallback,
 ) -> None:
     registry = er.async_get(hass)
-    for subentry_id, coordinator in entry.runtime_data.items():
+    for coordinator in entry.runtime_data.values():
         # Drop sensors from older versions so they don't linger as unavailable.
         for key in REMOVED_SENSOR_KEYS:
             if entity_id := registry.async_get_entity_id(
@@ -200,7 +200,7 @@ async def async_setup_entry(
             entities.append(LatestNewsSensor(coordinator, LATEST_NEWS))
         if hasattr(coordinator.api, "async_get_team_stats"):
             entities.append(TeamStatsSensor(coordinator, TEAM_STATS))
-        async_add_entities(entities, config_subentry_id=subentry_id or None)
+        async_add_entities(entities, config_subentry_id=coordinator.subentry_id)
 
 
 class NextActivitySensor(SvenskalagEntity, SensorEntity):
@@ -364,15 +364,22 @@ class UnansweredInvitationsSensor(SvenskalagEntity, SensorEntity):
         return {
             "activities": [
                 {
+                    # Pass this to svenskalag.reply to answer.
+                    "activity_id": a["id"],
                     "title": a["title"],
                     "start": a["start"].isoformat() if a["start"] else None,
+                    "unanswered": [
+                        r["name"]
+                        for r in a["member_replies"] or []
+                        if r.get("response") == "unanswered"
+                    ],
                     "reply_deadline": a["reply_deadline"].isoformat()
                     if a["reply_deadline"]
                     else None,
                     "withdraw_deadline": a["withdraw_deadline"].isoformat()
                     if a["withdraw_deadline"]
                     else None,
-                    "reply_url": a["reply_url"],
+                    "reply_url": a["reply_url"] or a["web_url"],
                 }
                 for a in self.coordinator.data.needs_reply
             ]
