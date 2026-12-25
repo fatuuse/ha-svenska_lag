@@ -99,7 +99,8 @@
         "data": {
           "update_hours": "Hours between updates (default 12)",
           "days_ahead": "Days ahead in the calendar (default 180)",
-          "missing_invite_days": "Days before an activity that Invitation missing watches (default 14)"
+          "missing_invite_days": "Days before an activity that Invitation missing watches (default 14)",
+          "allow_automations": "Allow services from automations (send SMS, reply to invitations)"
         }
       }
     }
@@ -171,7 +172,7 @@
   "services": {
     "send_sms": {
       "name": "Send SMS",
-      "description": "Send an SMS to a team's players, leaders or guardians. Only a signed-in Home Assistant administrator can call this.",
+      "description": "Send an SMS to a team's players, leaders or guardians. Can be run by a signed-in Home Assistant administrator, or by automations if allowed under the integration's Configure.",
       "fields": {
         "device_id": {
           "name": "Team",
@@ -194,6 +195,36 @@
           "description": "Must be on. Each SMS may use the team's SMS quota."
         }
       }
+    },
+    "reply": {
+      "name": "Reply to invitation",
+      "description": "Answer an invitation for someone on the account, the same as the Coming / Can't buttons on the activity page. Can be run by a signed-in Home Assistant administrator, or by automations if allowed under the integration's Configure.",
+      "fields": {
+        "device_id": {
+          "name": "Team",
+          "description": "The Svenskalag team the activity belongs to."
+        },
+        "activity_id": {
+          "name": "Activity",
+          "description": "The activity's id: the activity_id attribute on the activity sensors."
+        },
+        "response": {
+          "name": "Answer",
+          "description": "Coming, can't come, or take the answer back."
+        },
+        "person": {
+          "name": "Person",
+          "description": "The name as shown in member_replies. Can be left out when only one person on the account is invited."
+        },
+        "comment": {
+          "name": "Comment",
+          "description": "Optional, shown to the leaders."
+        },
+        "confirm": {
+          "name": "Confirm",
+          "description": "Must be on. The answer is sent to the club in the account's name."
+        }
+      }
     }
   },
   "selector": {
@@ -203,12 +234,23 @@
         "leaders": "Leaders",
         "guardians": "Guardians"
       }
+    },
+    "reply_response": {
+      "options": {
+        "attending": "Coming",
+        "not_attending": "Can't come",
+        "no_reply": "Take the answer back"
+      }
     }
   },
   "issues": {
     "legacy_entry_format": {
       "title": "Outdated Svenskalag entry",
       "description": "The entry \"{title}\" uses the old one-team-per-entry format, which is no longer supported. Remove it and add the login again under Settings > Devices & services, then add the teams again."
+    },
+    "site_changed": {
+      "title": "Svenskalag pages can't be read",
+      "description": "The pages for team \"{team}\" could not be read at the last update. Svenskalag has probably changed its site, so the integration needs an update. Check for a new version in HACS. The issue disappears by itself once the pages can be read again."
     }
   },
   "exceptions": {
@@ -222,7 +264,7 @@
       "message": "Could not fetch data from Svenskalag: {error}"
     },
     "sms_needs_user": {
-      "message": "SMS can only be sent by a signed-in Home Assistant administrator, for example from a dashboard button or Developer tools."
+      "message": "SMS can only be sent by a signed-in Home Assistant administrator, for example from a dashboard button or Developer tools. To send from automations, turn on \"Allow services from automations\" under the integration's Configure."
     },
     "sms_needs_admin": {
       "message": "Only Home Assistant administrators may send SMS via Svenskalag."
@@ -241,6 +283,30 @@
     },
     "sms_failed": {
       "message": "Could not send the SMS: {error}"
+    },
+    "reply_needs_user": {
+      "message": "Replies can only be sent by a signed-in Home Assistant administrator, for example from a dashboard button or Developer tools. To reply from automations, turn on \"Allow services from automations\" under the integration's Configure."
+    },
+    "reply_needs_admin": {
+      "message": "Only Home Assistant administrators may reply to invitations via Svenskalag."
+    },
+    "reply_needs_confirm": {
+      "message": "Set confirm: true to send the answer."
+    },
+    "reply_needs_web_login": {
+      "message": "Replies can only be sent for a team signed in with username and password."
+    },
+    "activity_not_found": {
+      "message": "Activity {activity_id} isn't among the team's activities."
+    },
+    "reply_person_not_found": {
+      "message": "Choose who to answer for. Invited on the account: {names}."
+    },
+    "reply_not_invited": {
+      "message": "No one on the account is invited to this activity."
+    },
+    "reply_failed": {
+      "message": "Could not save the answer: {error}"
     }
   }
 }

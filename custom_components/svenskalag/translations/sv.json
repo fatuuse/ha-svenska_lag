@@ -99,7 +99,8 @@
         "data": {
           "update_hours": "Timmar mellan uppdateringar (standard 12)",
           "days_ahead": "Dagar framåt i kalendern (standard 180)",
-          "missing_invite_days": "Dagar före en aktivitet som Kallelse saknas bevakar (standard 14)"
+          "missing_invite_days": "Dagar före en aktivitet som Kallelse saknas bevakar (standard 14)",
+          "allow_automations": "Tillåt tjänster från automationer (skicka SMS, svara på kallelser)"
         }
       }
     }
@@ -171,7 +172,7 @@
   "services": {
     "send_sms": {
       "name": "Skicka SMS",
-      "description": "Skicka ett SMS till ett lags deltagare, ledare eller målsmän. Bara en inloggad administratör i Home Assistant kan köra detta.",
+      "description": "Skicka ett SMS till ett lags deltagare, ledare eller målsmän. Kan köras av en inloggad administratör i Home Assistant, eller av automationer om det är tillåtet under integrationens Konfigurera.",
       "fields": {
         "device_id": {
           "name": "Lag",
@@ -194,6 +195,36 @@
           "description": "Måste vara på. Varje SMS kan förbruka lagets SMS-kvot."
         }
       }
+    },
+    "reply": {
+      "name": "Svara på kallelse",
+      "description": "Svara på en kallelse för någon på kontot, som knapparna Kommer / Kan ej på aktivitetssidan. Kan köras av en inloggad administratör i Home Assistant, eller av automationer om det är tillåtet under integrationens Konfigurera.",
+      "fields": {
+        "device_id": {
+          "name": "Lag",
+          "description": "Det Svenskalag-lag aktiviteten hör till."
+        },
+        "activity_id": {
+          "name": "Aktivitet",
+          "description": "Aktivitetens id: attributet activity_id på aktivitetssensorerna."
+        },
+        "response": {
+          "name": "Svar",
+          "description": "Kommer, kan ej, eller ta tillbaka svaret."
+        },
+        "person": {
+          "name": "Person",
+          "description": "Namnet som det visas i member_replies. Kan utelämnas när bara en person på kontot är kallad."
+        },
+        "comment": {
+          "name": "Kommentar",
+          "description": "Valfri, visas för ledarna."
+        },
+        "confirm": {
+          "name": "Bekräfta",
+          "description": "Måste vara på. Svaret skickas till föreningen i kontots namn."
+        }
+      }
     }
   },
   "selector": {
@@ -203,12 +234,23 @@
         "leaders": "Ledare",
         "guardians": "Målsmän"
       }
+    },
+    "reply_response": {
+      "options": {
+        "attending": "Kommer",
+        "not_attending": "Kan ej",
+        "no_reply": "Ta tillbaka svaret"
+      }
     }
   },
   "issues": {
     "legacy_entry_format": {
       "title": "Föråldrad Svenskalag-post",
       "description": "Posten \"{title}\" använder det gamla formatet med ett lag per post, vilket inte längre stöds. Ta bort posten och lägg till inloggningen igen under Inställningar > Enheter och tjänster, lägg sedan till lagen på nytt."
+    },
+    "site_changed": {
+      "title": "Svenskalags sidor går inte att läsa",
+      "description": "Sidorna för laget \"{team}\" gick inte att läsa vid senaste uppdateringen. Svenskalag har troligen ändrat sin sajt, så integrationen behöver uppdateras. Leta efter en ny version i HACS. Ärendet försvinner av sig självt när sidorna går att läsa igen."
     }
   },
   "exceptions": {
@@ -222,7 +264,7 @@
       "message": "Kunde inte hämta data från Svenskalag: {error}"
     },
     "sms_needs_user": {
-      "message": "SMS kan bara skickas av en inloggad administratör i Home Assistant, till exempel via en instrumentpanelsknapp eller Utvecklarverktyg."
+      "message": "SMS kan bara skickas av en inloggad administratör i Home Assistant, till exempel via en instrumentpanelsknapp eller Utvecklarverktyg. För att skicka från automationer, slå på \"Tillåt tjänster från automationer\" under integrationens Konfigurera."
     },
     "sms_needs_admin": {
       "message": "Bara administratörer i Home Assistant får skicka SMS via Svenskalag."
@@ -241,6 +283,30 @@
     },
     "sms_failed": {
       "message": "Kunde inte skicka SMS:et: {error}"
+    },
+    "reply_needs_user": {
+      "message": "Svar kan bara skickas av en inloggad administratör i Home Assistant, till exempel via en instrumentpanelsknapp eller Utvecklarverktyg. För att svara från automationer, slå på \"Tillåt tjänster från automationer\" under integrationens Konfigurera."
+    },
+    "reply_needs_admin": {
+      "message": "Bara administratörer i Home Assistant får svara på kallelser via Svenskalag."
+    },
+    "reply_needs_confirm": {
+      "message": "Sätt confirm: true för att skicka svaret."
+    },
+    "reply_needs_web_login": {
+      "message": "Svar kan bara skickas för ett lag inloggat med användarnamn och lösenord."
+    },
+    "activity_not_found": {
+      "message": "Aktivitet {activity_id} finns inte bland lagets aktiviteter."
+    },
+    "reply_person_not_found": {
+      "message": "Välj vem svaret gäller. Kallade på kontot: {names}."
+    },
+    "reply_not_invited": {
+      "message": "Ingen på kontot är kallad till den här aktiviteten."
+    },
+    "reply_failed": {
+      "message": "Kunde inte spara svaret: {error}"
     }
   }
 }

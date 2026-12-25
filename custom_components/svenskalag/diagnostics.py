@@ -14,6 +14,7 @@ from homeassistant.core import HomeAssistant
 from homeassistant.util import dt as dt_util
 
 from .const import (
+    CONF_ALLOW_AUTOMATIONS,
     CONF_DAYS_AHEAD,
     CONF_MISSING_INVITE_DAYS,
     CONF_PASSWORD,
@@ -72,6 +73,7 @@ async def async_get_config_entry_diagnostics(
                     CONF_UPDATE_HOURS,
                     CONF_DAYS_AHEAD,
                     CONF_MISSING_INVITE_DAYS,
+                    CONF_ALLOW_AUTOMATIONS,
                 )
             },
             "subentries": [

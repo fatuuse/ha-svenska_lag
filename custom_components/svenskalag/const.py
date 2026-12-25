@@ -20,6 +20,9 @@ CONF_PASSWORD: Final = "password"
 CONF_UPDATE_HOURS: Final = "update_hours"
 CONF_DAYS_AHEAD: Final = "days_ahead"
 CONF_MISSING_INVITE_DAYS: Final = "missing_invite_days"
+CONF_ALLOW_AUTOMATIONS: Final = "allow_automations"
+# runtime_data key for a person key login, which has one coordinator and no subentry.
+PERSON_KEY_COORDINATOR: Final = "person_key"
 
 # Subentry type for one team under a username login
 SUBENTRY_TYPE_TEAM: Final = "team"
@@ -78,6 +81,8 @@ MISSING_INVITE_DAYS_RANGE: Final = (1, 60)
 
 # SMS service
 SERVICE_SEND_SMS: Final = "send_sms"
+SERVICE_REPLY: Final = "reply"
+MAX_REPLY_COMMENT_LENGTH: Final = 100  # the site's maxlength on the comment field
 MAX_SMS_LENGTH: Final = 320
 
 
@@ -91,6 +96,7 @@ class SmsRecipientType(StrEnum):
 
 # Repair issue ids
 ISSUE_LEGACY_ENTRY_FORMAT: Final = "legacy_entry_format"
+ISSUE_SITE_CHANGED: Final = "site_changed"
 
 
 class TeamKind(StrEnum):
@@ -106,3 +112,11 @@ TYPE_MEETING: Final = 2
 TYPE_COMPETITION: Final = 5
 TYPE_MATCH: Final = 7
 SPORT_SCOUTING: Final = "scouting"
+
+
+class ReplyChoice(StrEnum):
+    """An answer to an invitation, as the reply service takes it."""
+
+    ATTENDING = "attending"
+    NOT_ATTENDING = "not_attending"
+    NO_REPLY = "no_reply"

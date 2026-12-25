@@ -25,6 +25,7 @@ from custom_components.svenskalag.const import (
     CONF_USERNAME,
     DOMAIN,
     ISSUE_LEGACY_ENTRY_FORMAT,
+    SERVICE_REPLY,
     SERVICE_SEND_SMS,
 )
 
@@ -263,12 +264,13 @@ async def test_web_entry_gets_one_device_per_team(
     entity = registry.async_get(entity_id)
     assert entity is not None
     assert entity.config_subentry_id == subentry_id
-    # Web only: news and admin numbers. Person key only: replies.
+    # Web only: news and admin numbers. Unanswered invitations come from the
+    # family's answers on the activity page.
     assert registry.async_get_entity_id("sensor", DOMAIN, f"{subentry_id}_latest_news")
     assert registry.async_get_entity_id(
         "sensor", DOMAIN, f"{subentry_id}_pending_invites"
     )
-    assert not registry.async_get_entity_id(
+    assert registry.async_get_entity_id(
         "sensor", DOMAIN, f"{subentry_id}_unanswered_invitations"
     )
 
@@ -296,6 +298,39 @@ async def test_refresh_button_fetches_again(
 
     assert await hass.config_entries.async_unload(web_entry.entry_id)
     await hass.async_block_till_done()
+
+
+async def test_removed_team_deletes_its_saved_pages(
+    hass: HomeAssistant, mock_web_client: AsyncMock, web_entry: MockConfigEntry
+) -> None:
+    await _setup(hass, web_entry)
+    (subentry_id,) = web_entry.subentries
+    with patch(
+        "custom_components.svenskalag.coordinator.SvenskalagCoordinator"
+        ".async_remove_saved_pages",
+        new_callable=AsyncMock,
+    ) as remove:
+        assert hass.config_entries.async_remove_subentry(web_entry, subentry_id)
+        await hass.async_block_till_done()
+    assert remove.await_count == 1
+    assert web_entry.state is ConfigEntryState.LOADED
+    assert web_entry.runtime_data == {}
+
+
+async def test_reload_keeps_saved_pages_of_remaining_teams(
+    hass: HomeAssistant, mock_web_client: AsyncMock, web_entry: MockConfigEntry
+) -> None:
+    await _setup(hass, web_entry)
+    with patch(
+        "custom_components.svenskalag.coordinator.SvenskalagCoordinator"
+        ".async_remove_saved_pages",
+        new_callable=AsyncMock,
+    ) as remove:
+        hass.config_entries.async_update_entry(
+            web_entry, options={**web_entry.options, CONF_DAYS_AHEAD: 30}
+        )
+        await hass.async_block_till_done()
+    assert not remove.called
 
 
 # --- Errors -------------------------------------------------------------------
@@ -406,11 +441,25 @@ async def test_legacy_entry_format_raises_repair_issue(hass: HomeAssistant) -> N
 # --- Services -----------------------------------------------------------------
 
 
+async def test_reply_answers_show_without_a_full_refresh(
+    hass: HomeAssistant, mock_web_client: AsyncMock, web_entry: MockConfigEntry
+) -> None:
+    await _setup(hass, web_entry)
+    (coordinator,) = web_entry.runtime_data.values()
+    activity = coordinator.data.activities[0]
+    calls_before = mock_web_client.call_count
+    replies = [{"name": "Test Barn A", "response": "yes"}]
+    coordinator.async_apply_member_replies(activity["id"], replies)
+    assert activity["member_replies"] == replies
+    assert mock_web_client.call_count == calls_before
+
+
 async def test_send_sms_service_is_registered(
     hass: HomeAssistant, mock_api: AsyncMock, token_entry: MockConfigEntry
 ) -> None:
     await _setup(hass, token_entry)
     assert hass.services.has_service(DOMAIN, SERVICE_SEND_SMS)
+    assert hass.services.has_service(DOMAIN, SERVICE_REPLY)
 
     assert await hass.config_entries.async_unload(token_entry.entry_id)
     await hass.async_block_till_done()

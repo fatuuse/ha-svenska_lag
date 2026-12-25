@@ -30,3 +30,40 @@ send_sms:
       default: false
       selector:
         boolean:
+reply:
+  fields:
+    device_id:
+      required: true
+      selector:
+        device:
+          integration: svenskalag
+    activity_id:
+      required: true
+      example: 81000001
+      selector:
+        number:
+          min: 1
+          mode: box
+    response:
+      required: true
+      selector:
+        select:
+          options:
+            - attending
+            - not_attending
+            - no_reply
+          translation_key: reply_response
+    person:
+      required: false
+      example: "Test Barn"
+      selector:
+        text:
+    comment:
+      required: false
+      selector:
+        text:
+    confirm:
+      required: true
+      default: false
+      selector:
+        boolean:

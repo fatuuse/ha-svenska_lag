@@ -59,6 +59,11 @@ def _install_shared_stubs() -> None:
     config_entries.ConfigFlowResult = ConfigFlowResult
     config_entries.ConfigSubentryFlow = ConfigSubentryFlow
     config_entries.OptionsFlow = OptionsFlow
+
+    class ConfigEntryState:
+        LOADED = "loaded"
+
+    config_entries.ConfigEntryState = ConfigEntryState
     config_entries.SubentryFlowResult = SubentryFlowResult
 
     # --- homeassistant.const -------------------------------------------------
@@ -152,6 +157,7 @@ def _install_shared_stubs() -> None:
 
     issue_registry.IssueSeverity = IssueSeverity
     issue_registry.async_create_issue = lambda *a, **k: None
+    issue_registry.async_delete_issue = lambda *a, **k: None
 
     update_coordinator = types.ModuleType("homeassistant.helpers.update_coordinator")
 

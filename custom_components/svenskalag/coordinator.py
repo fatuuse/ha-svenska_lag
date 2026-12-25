@@ -8,16 +8,23 @@ from datetime import datetime, timedelta
 from typing import Any
 
 from homeassistant.config_entries import ConfigEntry
-from homeassistant.core import HomeAssistant
+from homeassistant.core import HomeAssistant, callback
 from homeassistant.exceptions import ConfigEntryAuthFailed
 from homeassistant.helpers import entity_registry as er
+from homeassistant.helpers import issue_registry as ir
 from homeassistant.helpers.storage import Store
 from homeassistant.helpers.update_coordinator import DataUpdateCoordinator, UpdateFailed
 from homeassistant.util import dt as dt_util
 
-from .api import SvenskalagAuthError, SvenskalagClient, SvenskalagError
+from .api import (
+    SiteChangedError,
+    SvenskalagAuthError,
+    SvenskalagClient,
+    SvenskalagError,
+)
 from .const import (
     BOUNDARY_DELAY,
+    CONF_ALLOW_AUTOMATIONS,
     CONF_DAYS_AHEAD,
     CONF_MISSING_INVITE_DAYS,
     CONF_UPDATE_HOURS,
@@ -25,6 +32,7 @@ from .const import (
     DEFAULT_UPDATE_HOURS,
     DEFERRED_PAGES_DELAY,
     DOMAIN,
+    ISSUE_SITE_CHANGED,
     MISSING_INVITE_WINDOW_DAYS,
     PRE_START_REFRESH,
     SPORT_SCOUTING,
@@ -35,7 +43,7 @@ from .const import (
     TeamKind,
 )
 from .membership import card_valid_until, current_period, parse_iso
-from .models import Activity
+from .models import Activity, title_says_cancelled
 from .statistics import async_import_activity_stats
 
 _LOGGER = logging.getLogger(__name__)
@@ -70,6 +78,24 @@ def _parse(value: str | None) -> datetime | None:
     return dt_util.parse_datetime(value) if value else None
 
 
+def needs_reply_now(activity: Activity, now: datetime) -> bool:
+    """Whether an upcoming invitation still waits for an answer.
+
+    Person key: the person's own answer is missing and the deadline hasn't
+    passed. Username and password: someone in the family is "Ej svarat" on
+    the activity page (member_replies, read for activities within 7 days).
+    """
+    deadline = activity["reply_deadline"]
+    if deadline is not None and deadline <= now:
+        return False
+    if activity["attending"] is None and deadline is not None:
+        return True
+    return any(
+        reply.get("response") == "unanswered"
+        for reply in activity["member_replies"] or []
+    )
+
+
 def _normalize(raw: dict[str, Any]) -> Activity:
     reply = raw.get("reply") or {}
     invitation = raw.get("invitation") or {}
@@ -86,7 +112,8 @@ def _normalize(raw: dict[str, Any]) -> Activity:
         "location": raw.get("location"),
         "gathering_at": _parse(raw.get("gatheringAt")),
         "gathering_location": raw.get("gatheringLocation"),
-        "cancelled": raw.get("isCancelled", False),
+        "cancelled": bool(raw.get("isCancelled", False))
+        or title_says_cancelled(raw.get("title")),
         "postponed": raw.get("isPostponed", False),
         "reply_deadline": _parse(raw.get("replyDeadline")),
         "withdraw_deadline": _parse(raw.get("withdrawDeadline")),
@@ -199,6 +226,11 @@ class SvenskalagCoordinator(DataUpdateCoordinator[SvenskalagData]):
         self.missing_invite_days = self._configured_days(
             entry, CONF_MISSING_INVITE_DAYS, MISSING_INVITE_WINDOW_DAYS
         )
+        # A Repairs issue is shown while the team's pages can't be read.
+        self._site_issue_id = f"{ISSUE_SITE_CHANGED}_{self.stats_key}"
+        self._site_issue_open = False
+        # Lets send_sms and reply run without a signed-in user (automations).
+        self.allow_automations = bool(entry.options.get(CONF_ALLOW_AUTOMATIONS, False))
         # Web client edit pages, saved so a restart doesn't refetch them all.
         self._page_store: Store[dict[str, Any]] | None = (
             Store(hass, PAGE_STORE_VERSION, _page_store_key(self.stats_key))
@@ -244,6 +276,28 @@ class SvenskalagCoordinator(DataUpdateCoordinator[SvenskalagData]):
         entry = registry.async_get(entity_id) if entity_id else None
         return entry is not None and entry.disabled_by is None
 
+    @callback
+    def async_apply_member_replies(
+        self, activity_id: int, replies: list[dict[str, Any]]
+    ) -> None:
+        """Show answers saved by the reply service without a full refresh."""
+        if self.data is None:
+            return
+        # The next_* fields point at the same activity dicts as this list.
+        for activity in self.data.activities:
+            if activity["id"] == activity_id:
+                activity["member_replies"] = replies
+        now = dt_util.now()
+        self.data.needs_reply = [
+            a
+            for a in self.data.activities
+            if a["start"]
+            and a["start"] >= now
+            and not a["cancelled"]
+            and needs_reply_now(a, now)
+        ]
+        self.async_update_listeners()
+
     async def async_refresh_sms_balance(self) -> None:
         """Read the SMS balance now (after sending), without a full update."""
         if (
@@ -280,6 +334,42 @@ class SvenskalagCoordinator(DataUpdateCoordinator[SvenskalagData]):
         else:
             api.defer_far_pages = True
 
+    async def async_remove_saved_pages(self) -> None:
+        """Delete this team's saved pages and cookies; the team was removed.
+
+        Uses the coordinator's own Store, so a pending delayed save is
+        cancelled too and can't write the file back.
+        """
+        if self._page_store is not None:
+            await self._page_store.async_remove()
+
+    @callback
+    def _open_site_issue(self) -> None:
+        """Tell the user in Repairs that the team's pages can't be read."""
+        if self._site_issue_open:
+            return
+        self._site_issue_open = True
+        ir.async_create_issue(
+            self.hass,
+            DOMAIN,
+            self._site_issue_id,
+            is_fixable=False,
+            is_persistent=False,
+            severity=ir.IssueSeverity.WARNING,
+            translation_key=ISSUE_SITE_CHANGED,
+            translation_placeholders={
+                "team": self.team_slug or self.config_entry.title
+            },
+        )
+
+    @callback
+    def _close_site_issue(self) -> None:
+        """Remove the Repairs issue once the pages can be read again."""
+        if not self._site_issue_open:
+            return
+        self._site_issue_open = False
+        ir.async_delete_issue(self.hass, DOMAIN, self._site_issue_id)
+
     def _stored_web_data(self) -> dict[str, Any]:
         """What is kept in .storage between restarts: pages and login cookies."""
         api: Any = self.api
@@ -301,11 +391,14 @@ class SvenskalagCoordinator(DataUpdateCoordinator[SvenskalagData]):
                 translation_placeholders={"error": str(err)},
             ) from err
         except SvenskalagError as err:
+            if isinstance(err, SiteChangedError):
+                self._open_site_issue()
             raise UpdateFailed(
                 translation_domain=DOMAIN,
                 translation_key="update_failed",
                 translation_placeholders={"error": str(err)},
             ) from err
+        self._close_site_issue()
 
         data = self._process(raw, self.missing_invite_days)
         (
@@ -415,13 +508,7 @@ class SvenskalagCoordinator(DataUpdateCoordinator[SvenskalagData]):
             if a["start"] and a["start"] >= now and not a["cancelled"]
         ]
 
-        needs_reply = [
-            a
-            for a in upcoming
-            if a["attending"] is None
-            and a["reply_deadline"] is not None
-            and a["reply_deadline"] > now
-        ]
+        needs_reply = [a for a in upcoming if needs_reply_now(a, now)]
 
         team_id = next(
             (a["team_id"] for a in activities if a["team_id"] is not None), None

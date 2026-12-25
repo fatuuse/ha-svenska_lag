@@ -48,6 +48,8 @@ class SvenskalagEntity(CoordinatorEntity[SvenskalagCoordinator]):
 def activity_attributes(activity: Activity) -> dict[str, Any]:
     """Flatten an activity into entity attributes."""
     return {
+        # Pass this to svenskalag.reply to answer the invitation.
+        "activity_id": activity["id"],
         "title": activity["title"],
         "type": activity["type"],
         "team": activity["team"],

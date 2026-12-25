@@ -9,7 +9,7 @@
     "@fatuuse"
   ],
   "config_flow": true,
-  "dependencies": [
+  "after_dependencies": [
     "recorder"
   ],
   "documentation": "https://github.com/fatuuse/ha-svenska_lag",
@@ -19,5 +19,5 @@
   "loggers": [
     "custom_components.svenskalag"
   ],
-  "version": "0.3.7"
+  "version": "0.3.8"
 }

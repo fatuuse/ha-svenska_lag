@@ -91,6 +91,10 @@ def _raw(activities: list[dict]) -> dict:
         if a["planned_invite_at"] is not None:
             invitation["plannedAt"] = a["planned_invite_at"].isoformat()
         raw["invitation"] = invitation
+        if a["member_replies"] is not None:
+            raw["memberReplies"] = a["member_replies"]
+        if a["reply_deadline"] is not None:
+            raw["replyDeadline"] = a["reply_deadline"].isoformat()
         raw_activities.append(raw)
     return {"person": {"firstName": "Test"}, "activities": raw_activities}
 
@@ -188,7 +192,35 @@ def test_window_follows_the_configured_days():
     assert len(_process([far], window_days=30).missing_invites) == 1
 
 
+def test_family_member_without_answer_needs_reply():
+    unanswered = _activity(
+        start=NOW + timedelta(days=3),
+        member_replies=[
+            {"name": "Test Barn A", "response": "yes"},
+            {"name": "Test Barn B", "response": "unanswered"},
+        ],
+    )
+    answered = _activity(
+        id=2,
+        start=NOW + timedelta(days=4),
+        member_replies=[{"name": "Test Barn A", "response": "no"}],
+    )
+    data = _process([unanswered, answered])
+    assert [a["id"] for a in data.needs_reply] == [unanswered["id"]]
+
+
+def test_passed_deadline_does_not_need_reply():
+    activity = _activity(
+        start=NOW + timedelta(days=3),
+        reply_deadline=NOW - timedelta(hours=1),
+        member_replies=[{"name": "Test Barn A", "response": "unanswered"}],
+    )
+    assert _process([activity]).needs_reply == []
+
+
 _TESTS = [
+    test_family_member_without_answer_needs_reply,
+    test_passed_deadline_does_not_need_reply,
     test_activity_without_invite_within_window_is_flagged,
     test_activity_with_invite_sent_is_not_flagged,
     test_activity_further_out_than_the_window_is_not_flagged,

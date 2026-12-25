@@ -6,13 +6,14 @@ from collections.abc import Generator
 from unittest.mock import AsyncMock, patch
 
 import pytest
-from homeassistant.config_entries import SOURCE_USER
+from homeassistant.config_entries import SOURCE_USER, ConfigEntryState
 from homeassistant.core import HomeAssistant
 from homeassistant.data_entry_flow import FlowResultType, InvalidData
 from pytest_homeassistant_custom_component.common import MockConfigEntry
 
 from custom_components.svenskalag.api import SvenskalagAuthError, SvenskalagError
 from custom_components.svenskalag.const import (
+    CONF_ALLOW_AUTOMATIONS,
     CONF_DAYS_AHEAD,
     CONF_DOMAIN,
     CONF_MISSING_INVITE_DAYS,
@@ -382,6 +383,29 @@ async def test_reauth_with_new_password_saves_and_reloads(
     assert web_entry.data[CONF_PASSWORD] == "nytt-losenord"
 
 
+async def test_reauth_on_loaded_entry_reloads_once(
+    hass: HomeAssistant,
+    check_login: AsyncMock,
+    mock_web_client: AsyncMock,
+    web_entry: MockConfigEntry,
+) -> None:
+    web_entry.add_to_hass(hass)
+    assert await hass.config_entries.async_setup(web_entry.entry_id)
+    await hass.async_block_till_done()
+    result = await web_entry.start_reauth_flow(hass)
+    with patch.object(
+        hass.config_entries, "async_reload", wraps=hass.config_entries.async_reload
+    ) as reload:
+        result = await hass.config_entries.flow.async_configure(
+            result["flow_id"], {CONF_PASSWORD: "nytt-losenord"}
+        )
+        await hass.async_block_till_done()
+    assert result["reason"] == "reauth_successful"
+    # Only the entry's update listener reloads it.
+    assert reload.call_count == 1
+    assert web_entry.state is ConfigEntryState.LOADED
+
+
 # --- Team subentry ------------------------------------------------------------
 
 
@@ -444,7 +468,20 @@ async def test_options_flow_sets_update_hours(
         CONF_UPDATE_HOURS: 6,
         CONF_DAYS_AHEAD: 180,
         CONF_MISSING_INVITE_DAYS: 14,
+        CONF_ALLOW_AUTOMATIONS: False,
     }
+
+
+async def test_options_flow_allows_automations(
+    hass: HomeAssistant, token_entry: MockConfigEntry
+) -> None:
+    token_entry.add_to_hass(hass)
+    result = await hass.config_entries.options.async_init(token_entry.entry_id)
+    result = await hass.config_entries.options.async_configure(
+        result["flow_id"], {CONF_UPDATE_HOURS: 12, CONF_ALLOW_AUTOMATIONS: True}
+    )
+    assert result["type"] is FlowResultType.CREATE_ENTRY
+    assert token_entry.options[CONF_ALLOW_AUTOMATIONS] is True
 
 
 async def test_options_flow_sets_windows(

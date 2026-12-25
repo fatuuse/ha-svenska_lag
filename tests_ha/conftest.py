@@ -50,8 +50,9 @@ def mock_bluetooth_adapters() -> Generator[None]:
 def auto_setup(recorder_mock: Any, enable_custom_integrations: None) -> None:
     """Every test needs both.
 
-    The manifest depends on recorder, so it must be mocked, and recorder_mock
-    has to come before enable_custom_integrations (which pulls in hass).
+    Recorder is an after_dependency (statistics are written when it runs), so
+    it is mocked for every test, and recorder_mock has to come before
+    enable_custom_integrations (which pulls in hass).
     """
 
 

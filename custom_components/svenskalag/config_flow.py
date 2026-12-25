@@ -14,6 +14,7 @@ import aiohttp
 import voluptuous as vol
 from homeassistant.config_entries import (
     ConfigEntry,
+    ConfigEntryState,
     ConfigFlow,
     ConfigFlowResult,
     ConfigSubentryFlow,
@@ -32,6 +33,7 @@ from homeassistant.util import dt as dt_util
 
 from .api import SvenskalagApi, SvenskalagAuthError, SvenskalagError
 from .const import (
+    CONF_ALLOW_AUTOMATIONS,
     CONF_DAYS_AHEAD,
     CONF_DOMAIN,
     CONF_MISSING_INVITE_DAYS,
@@ -463,6 +465,12 @@ class SvenskalagConfigFlow(
             except SvenskalagError:
                 errors["base"] = "cannot_connect"
             else:
+                if entry.state is ConfigEntryState.LOADED:
+                    # The entry's update listener reloads it when data changes;
+                    # reloading here too is deprecated (HA 2026.6) and later an
+                    # error.
+                    return self.async_update_and_abort(entry, data_updates=new_data)
+                # Setup failed, so no listener is registered: reload here.
                 return self.async_update_reload_and_abort(entry, data_updates=new_data)
 
         return self.async_show_form(
@@ -603,6 +611,10 @@ class SvenskalagOptionsFlow(OptionsFlow):
                         max=MISSING_INVITE_DAYS_RANGE[1],
                     ),
                 ),
+                vol.Required(
+                    CONF_ALLOW_AUTOMATIONS,
+                    default=options.get(CONF_ALLOW_AUTOMATIONS, False),
+                ): bool,
             }
         )
         return self.async_show_form(step_id="init", data_schema=schema)

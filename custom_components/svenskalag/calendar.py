@@ -3,7 +3,8 @@
 from __future__ import annotations
 
 from dataclasses import dataclass
-from datetime import datetime
+from datetime import datetime, timedelta
+from typing import Final
 
 from homeassistant.components.calendar import CalendarEntity, CalendarEvent
 from homeassistant.config_entries import ConfigEntry
@@ -13,7 +14,7 @@ from homeassistant.helpers.entity_platform import AddEntitiesCallback
 from homeassistant.util import dt as dt_util
 
 from .entity import SvenskalagEntity
-from .models import Activity
+from .models import Activity, title_says_cancelled
 
 
 @dataclass(frozen=True, kw_only=True)
@@ -39,11 +40,27 @@ async def async_setup_entry(
     entry: ConfigEntry,
     async_add_entities: AddEntitiesCallback,
 ) -> None:
-    for subentry_id, coordinator in entry.runtime_data.items():
+    for coordinator in entry.runtime_data.values():
         async_add_entities(
             [SvenskalagCalendar(coordinator, ACTIVITIES)],
-            config_subentry_id=subentry_id or None,
+            config_subentry_id=coordinator.subentry_id,
         )
+
+
+# Activities without an end time (common on the web pages) still need one:
+# a calendar event must end after it starts.
+DEFAULT_EVENT_DURATION: Final = timedelta(minutes=30)
+
+
+def _event_end(activity: Activity) -> datetime | None:
+    """The activity's end, or start plus DEFAULT_EVENT_DURATION when missing or not after start."""
+    start = activity["start"]
+    if start is None:
+        return None
+    end = activity["end"]
+    if end is not None and end > start:
+        return end
+    return start + DEFAULT_EVENT_DURATION
 
 
 def _short_datetime(value: datetime) -> str:
@@ -56,7 +73,8 @@ def _short_datetime(value: datetime) -> str:
 def _to_event(activity: Activity, own_team: str | None = None) -> CalendarEvent:
     """One activity as an event. own_team: this calendar's team, left out of the text."""
     title = activity["title"] or activity["type"] or "Aktivitet"
-    if activity["cancelled"]:
+    # A placeholder like "Sportlov - inget scoutmöte" already says it.
+    if activity["cancelled"] and not title_says_cancelled(activity["title"]):
         title = f"[Inställd] {title}"
     elif activity["postponed"]:
         title = f"[Flyttad] {title}"
@@ -95,7 +113,7 @@ def _to_event(activity: Activity, own_team: str | None = None) -> CalendarEvent:
     return CalendarEvent(
         summary=title,
         start=activity["start"],
-        end=activity["end"] or activity["start"],
+        end=_event_end(activity),
         location=activity["location"],
         description="\n".join(lines) or None,
     )
@@ -151,14 +169,14 @@ class SvenskalagCalendar(SvenskalagEntity, CalendarEntity):
     @property
     def event(self) -> CalendarEvent | None:
         now = dt_util.now()
-        candidates: list[CalendarEvent] = []
-        for activity in self.coordinator.data.activities:
-            if activity["end"] and activity["end"] >= now:
-                candidates.extend(
-                    _activity_events(activity, self.coordinator.team_slug)
-                )
         upcoming = sorted(
-            (event for event in candidates if event.end >= now),
+            (
+                event
+                for activity in self.coordinator.data.activities
+                if activity["start"] is not None
+                for event in _activity_events(activity, self.coordinator.team_slug)
+                if event.end > now
+            ),
             key=lambda event: event.start,
         )
         return upcoming[0] if upcoming else None
@@ -176,6 +194,7 @@ class SvenskalagCalendar(SvenskalagEntity, CalendarEntity):
             events.extend(
                 event
                 for event in _activity_events(activity, self.coordinator.team_slug)
-                if event.start and start_date <= event.start < end_date
+                # Everything that overlaps the asked range, not only what starts in it.
+                if event.start < end_date and event.end > start_date
             )
         return events

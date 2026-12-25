@@ -133,6 +133,38 @@ def test_match_typed_as_competition_is_not_a_competition():
     assert data.next_competition is None
 
 
+def test_title_says_cancelled():
+    for title in (
+        "Sportlov - inget scoutmöte",
+        "Påsklov – inget scoutmöte",
+        "Ingen träning idag",
+        "Träning inställd",
+        "Match INSTÄLLD",
+    ):
+        assert co.title_says_cancelled(title), title
+    for title in (
+        "Tampens scoutmöte - Knopar",
+        "Ingen anmälan krävs - träning",
+        "Ingenjörsträff",
+        "Scoutmöte: ingen packning behövs",
+        None,
+    ):
+        assert not co.title_says_cancelled(title), title
+
+
+def test_placeholder_is_not_the_next_meeting():
+    placeholder = _act(1, 1, 2)
+    placeholder["title"] = "Sportlov - inget scoutmöte"
+    meeting = _act(2, 8, 2)
+    meeting["title"] = "Scoutmöte - Knopar"
+    data = _process(
+        [placeholder, meeting], {"sport": "Scouting", "eventTypes": [1, 2, 5]}
+    )
+    assert data.next_meeting is not None and data.next_meeting["id"] == 2
+    assert data.upcoming_count == 1
+    assert data.activities[0]["cancelled"] is True
+
+
 if __name__ == "__main__":
     failures = 0
     for name, func in sorted(globals().items()):

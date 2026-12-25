@@ -65,6 +65,7 @@
     }
   },
   "services": {
-    "send_sms": "mdi:message-text-fast-outline"
+    "send_sms": "mdi:message-text-fast-outline",
+    "reply": "mdi:account-check"
   }
 }
