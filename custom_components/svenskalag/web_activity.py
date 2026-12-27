@@ -22,6 +22,14 @@ from .web_pages import (
     _split_top_level,
 )
 
+# The page the site shows for a removed activity or occurrence.
+_DELETED_RE: Final = re.compile(r"Aktiviteten\s+(?:är|&#228;r|&auml;r)\s+borttagen")
+
+
+def page_says_deleted(page: str) -> bool:
+    """True if the page is the site's "Aktiviteten är borttagen" page."""
+    return _DELETED_RE.search(page) is not None
+
 
 class ReplyNotInvited(SvenskalagError):
     """No one on the account is invited to the activity, so there is no one to answer for."""

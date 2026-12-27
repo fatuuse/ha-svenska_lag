@@ -51,6 +51,7 @@ from .const import (
     ReplyChoice,
     SmsRecipientType,
 )
+from .models import title_says_cancelled
 from .web_activity import (
     ReplyNotInvited,
     _parse_activity_counts,
@@ -61,6 +62,7 @@ from .web_activity import (
     _parse_sms_roster,
     _pick_member,
     _summarize_invites,
+    page_says_deleted,
 )
 from .web_auth import _NO_ACCESS_MARK, NoAccess, WebAuth
 from .web_calendar import (
@@ -488,6 +490,14 @@ class SvenskalagWebClient(WebAuth):
         type is present on each entry; otherwise its leaders/players are None.
         Fetches the page once and parses it both ways.
         """
+        if "invites" in self._denied and "presence" not in self._denied:
+            # Not an admin on this team: the presence page is an admin page
+            # too, and the site answers it with a "removed" page, not 403.
+            self._denied.add("presence")
+            _LOGGER.debug(
+                "No invite access on team %s; skipping attendance pages",
+                self._team_slug,
+            )
         if "presence" in self._denied:
             return None, None
         url = self._url(f"controlpanel/presence/chooseparticipants/{activity_id}")
@@ -509,6 +519,10 @@ class SvenskalagWebClient(WebAuth):
             )
             return None, None
 
+        if page_says_deleted(html):
+            # Also what a non-admin gets, so the activity is kept.
+            _LOGGER.debug("Presence page for activity %s says removed", activity_id)
+            return None, None
         count, keys = _parse_attending_count(html)
         breakdown = _parse_attendance_breakdown(html)
         self.last_report.setdefault("presence", []).append(
@@ -526,7 +540,9 @@ class SvenskalagWebClient(WebAuth):
             breakdown,
         )
         if count is None:
-            _LOGGER.warning(
+            # One page without the list is normal (e.g. an activity with no
+            # attendance yet); the caller warns only if no page had it.
+            _LOGGER.debug(
                 "No attendingMembers for activity %s. initData keys found: %s",
                 activity_id,
                 keys,
@@ -1165,11 +1181,13 @@ class SvenskalagWebClient(WebAuth):
         # (or ended less than a day ago), at most once a day, plus at each
         # refresh point (an hour before start, start, end).
         seen_activity_ids: set[Any] = set()
+        presence_read = presence_missing = 0
         for activity in activities:
             starts = datetime.fromisoformat(activity["startsAt"])
             ends = datetime.fromisoformat(activity["endsAt"] or activity["startsAt"])
             if (
                 activity["isCancelled"]
+                or title_says_cancelled(activity.get("title"))
                 or ends < now - DETAIL_MAX_AGE
                 or starts > now + timedelta(days=DETAIL_LOOKAHEAD_DAYS)
             ):
@@ -1181,6 +1199,9 @@ class SvenskalagWebClient(WebAuth):
             ):
                 count, breakdown = await self._async_attendance(activity["id"])
                 self._presence_cache[activity["id"]] = (now, count, breakdown)
+                if "presence" not in self._denied:
+                    presence_read += 1
+                    presence_missing += count is None
             else:
                 _, count, breakdown = saved_presence
             activity["attendingCount"] = count
@@ -1189,6 +1210,14 @@ class SvenskalagWebClient(WebAuth):
             )
             activity["attendingPlayers"] = (
                 breakdown.get("players") if breakdown else None
+            )
+
+        if presence_read and presence_missing == presence_read:
+            _LOGGER.warning(
+                "No attendance list on any of %d presence pages for team %s; "
+                "the page may have changed",
+                presence_read,
+                self._team_slug,
             )
 
         # Each family member's own answer, from the activity page, for

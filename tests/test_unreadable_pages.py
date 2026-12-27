@@ -8,6 +8,7 @@ and ids below are invented.
 from __future__ import annotations
 
 import asyncio
+import logging
 import pathlib
 import sys
 import types
@@ -371,6 +372,113 @@ def test_one_bad_page_among_readable_ones_is_just_skipped():
     result = _run(client)
     # 900000 failed, the other three were read.
     assert len(result["activities"]) == 3
+
+
+class _Attendance(_RootOnly):
+    """Every activity is readable; attendance answers come from a dict."""
+
+    def __init__(self, links: list[str], counts: dict[int, int | None]) -> None:
+        super().__init__(links)
+        self.counts = counts
+        self.attendance_ids: list[int] = []
+
+    async def _async_attendance(self, activity_id, *args, **kwargs):
+        self.attendance_ids.append(activity_id)
+        return self.counts.get(activity_id), None
+
+
+class _Records(logging.Handler):
+    def __init__(self) -> None:
+        super().__init__(logging.DEBUG)
+        self.records: list[logging.LogRecord] = []
+
+    def emit(self, record: logging.LogRecord) -> None:
+        self.records.append(record)
+
+
+def _warnings_while(client: _FakeClient) -> list[str]:
+    handler = _Records()
+    logger = logging.getLogger(wc.__name__)
+    logger.addHandler(handler)
+    old_level = logger.level
+    logger.setLevel(logging.DEBUG)
+    try:
+        _run(client)
+    finally:
+        logger.removeHandler(handler)
+        logger.setLevel(old_level)
+    return [
+        r.getMessage()
+        for r in handler.records
+        if r.levelno >= logging.WARNING and "attendance" in r.getMessage()
+    ]
+
+
+def test_one_activity_without_attendance_list_is_not_a_warning():
+    links = _links("aktivitet", 3, 810000)
+    client = _Attendance(links, {810000: 4, 810001: None, 810002: 7})
+    assert _warnings_while(client) == []
+    assert len(client.attendance_ids) == 3
+
+
+def test_no_attendance_list_on_any_page_is_one_warning():
+    client = _Attendance(_links("aktivitet", 3, 820000), {})
+    warnings = _warnings_while(client)
+    assert len(warnings) == 1
+    assert "3 presence pages" in warnings[0]
+
+
+def test_activity_with_cancelled_title_skips_the_attendance_page():
+    cancelled = _ROOT_PAGE.replace("Tr&#228;ning", "Tr&#228;ning inst&#228;lld")
+
+    class _Cancelled(_Attendance):
+        async def _fetch(self, url, post_data=None):
+            if url.startswith("https://www.exempelklubb.se/kalender/") and (
+                url.endswith("830000")
+            ):
+                self.fetched.append(url)
+                return url, cancelled.replace("{id}", "830000")
+            return await super()._fetch(url, post_data)
+
+    client = _Cancelled(_links("aktivitet", 2, 830000), {830001: 5})
+    _run(client)
+    assert client.attendance_ids == [830001]
+
+
+class _PresencePages(_FakeClient):
+    """Real _async_attendance; the presence page body is canned."""
+
+    def __init__(self, body: str) -> None:
+        super().__init__([])
+        self.body = body
+
+    async def _fetch(self, url, post_data=None):
+        self.fetched.append(url)
+        return url, self.body
+
+
+def test_removed_page_gives_no_count_and_keeps_presence_on():
+    client = _PresencePages("<h1>Aktiviteten &#228;r borttagen</h1>")
+    assert asyncio.run(client._async_attendance(850000)) == (None, None)
+    assert "presence" not in client._denied
+    assert len(client.fetched) == 1
+
+
+def test_no_invite_access_skips_presence_pages():
+    client = _PresencePages("<h1>Aktiviteten &#228;r borttagen</h1>")
+    client._denied.add("invites")
+    assert asyncio.run(client._async_attendance(850001)) == (None, None)
+    assert asyncio.run(client._async_attendance(850002)) == (None, None)
+    assert client.fetched == []
+    assert "presence" in client._denied
+
+
+def test_removed_activity_page_is_recognised():
+    from svenskalag.web_activity import page_says_deleted
+
+    assert page_says_deleted("<h1>Aktiviteten är borttagen</h1>")
+    assert page_says_deleted("<h1>Aktiviteten &#228;r borttagen</h1>")
+    assert not page_says_deleted("<h1>Träning</h1>")
 
 
 if __name__ == "__main__":
