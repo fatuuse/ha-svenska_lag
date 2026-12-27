@@ -4,6 +4,13 @@ Versionsrubrikerna används av `release.yml` som anteckningar för respektive Gi
 
 ## [Unreleased]
 
+## [0.3.9] - 2026-12-27
+
+### Rättat
+- Närvarosidan hämtas inte för lag där kontot inte är administratör (sajten svarar då med *Aktiviteten är borttagen*). Det sparar ett anrop per aktivitet och tar bort en felaktig varning.
+- En aktivitet utan anmälningslista ger inte längre en varning; det gör det bara om ingen sida har listan.
+- Aktiviteter med *inställd* i titeln hämtar inte närvarosidan.
+
 ## [0.3.8] - 2026-12-24
 
 ### Nytt
