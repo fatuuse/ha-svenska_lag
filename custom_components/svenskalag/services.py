@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import logging
+from typing import TYPE_CHECKING
 
 import voluptuous as vol
 from homeassistant.config_entries import ConfigEntryState
@@ -23,6 +24,9 @@ from .const import (
 )
 from .coordinator import SvenskalagCoordinator
 from .web_activity import ReplyNotInvited, ReplyPersonNotFound
+
+if TYPE_CHECKING:
+    from collections.abc import Awaitable, Callable
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -214,19 +218,31 @@ async def _async_handle_reply(hass: HomeAssistant, call: ServiceCall) -> None:
     )
 
 
+def _make_service_handler(
+    hass: HomeAssistant,
+    handler: Callable[[HomeAssistant, ServiceCall], Awaitable[None]],
+) -> Callable[[ServiceCall], Awaitable[None]]:
+    """Wrap a service coroutine in a real coroutine function so HA awaits it."""
+
+    async def _service(call: ServiceCall) -> None:
+        await handler(hass, call)
+
+    return _service
+
+
 def async_register_services(hass: HomeAssistant) -> None:
     """Register the services once, shared by every Svenskalag login."""
     if not hass.services.has_service(DOMAIN, SERVICE_SEND_SMS):
         hass.services.async_register(
             DOMAIN,
             SERVICE_SEND_SMS,
-            lambda call: _async_handle_send_sms(hass, call),
+            _make_service_handler(hass, _async_handle_send_sms),
             schema=SEND_SMS_SCHEMA,
         )
     if not hass.services.has_service(DOMAIN, SERVICE_REPLY):
         hass.services.async_register(
             DOMAIN,
             SERVICE_REPLY,
-            lambda call: _async_handle_reply(hass, call),
+            _make_service_handler(hass, _async_handle_reply),
             schema=REPLY_SCHEMA,
         )
