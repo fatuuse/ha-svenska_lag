@@ -140,7 +140,7 @@ class SvenskalagApi:
                 if resp.status >= 500:
                     raise SvenskalagTransientError(f"HTTP {resp.status} från {path}")
                 resp.raise_for_status()
-                return await resp.json()
+                payload = await resp.json()
         except SvenskalagError:
             raise
         except aiohttp.ClientResponseError as err:
@@ -149,3 +149,9 @@ class SvenskalagApi:
             raise SvenskalagTransientError(
                 f"Anropet till {path} misslyckades: {err}"
             ) from err
+        except ValueError as err:
+            # Broken JSON: not a network error, and not worth a retry.
+            raise SvenskalagError(f"Svaret från {path} var inte JSON") from err
+        if not isinstance(payload, dict):
+            raise SvenskalagError(f"Oväntat svar från {path}")
+        return payload

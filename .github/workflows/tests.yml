@@ -5,10 +5,16 @@ on:
   push:
     branches: [main]
   pull_request:
+  schedule:
+    # The real Home Assistant tests once a month, against the latest release,
+    # to catch API changes even without a push here.
+    - cron: "47 4 2 * *"
 
 jobs:
   pytest:
-    name: Unit tests (Home Assistant stubbed)
+    name: Lint, types and unit tests (Home Assistant stubbed)
+    # Doesn't depend on the Home Assistant version; skipped on the schedule.
+    if: github.event_name != 'schedule'
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v6
@@ -19,6 +25,15 @@ jobs:
 
       - name: Install test dependencies
         run: uv sync --group test
+
+      - name: Ruff lint
+        run: uv run ruff check .
+
+      - name: Ruff format check
+        run: uv run ruff format --check .
+
+      - name: Mypy type check
+        run: uv run mypy custom_components
 
       - name: Run pytest
         run: uv run pytest

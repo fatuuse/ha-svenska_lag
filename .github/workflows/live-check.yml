@@ -1,0 +1,28 @@
+name: Svenskalag live check
+
+# Checks the public Svenskalag pages the integration depends on: the club
+# search, a club's team list, a team calendar (sport and activity type filter)
+# and that pages without a session don't look logged in. No sign-in and no
+# secrets. Runs once a month, on the 1st at 05:23 UTC, or by hand.
+on:
+  schedule:
+    - cron: "23 5 1 * *"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  live:
+    name: svenskalag.se
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v6
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.13"
+      - name: Install dependencies
+        run: pip install aiohttp
+      - name: Check svenskalag.se
+        run: python scripts/live_check.py

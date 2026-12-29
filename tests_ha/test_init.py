@@ -9,10 +9,12 @@ import pytest
 from homeassistant.components.recorder import get_instance
 from homeassistant.components.recorder.statistics import list_statistic_ids
 from homeassistant.config_entries import SOURCE_REAUTH, ConfigEntryState
-from homeassistant.core import HomeAssistant
+from homeassistant.core import Context, HomeAssistant
+from homeassistant.exceptions import ServiceValidationError
+from homeassistant.helpers import device_registry as dr
 from homeassistant.helpers import entity_registry as er
 from homeassistant.helpers import issue_registry as ir
-from pytest_homeassistant_custom_component.common import MockConfigEntry
+from pytest_homeassistant_custom_component.common import MockConfigEntry, MockUser
 from pytest_homeassistant_custom_component.components.recorder.common import (
     async_wait_recording_done,
 )
@@ -299,6 +301,51 @@ async def test_refresh_button_fetches_again(
 
     assert await hass.config_entries.async_unload(web_entry.entry_id)
     await hass.async_block_till_done()
+
+
+async def test_service_for_unloaded_team_says_team_not_found(
+    hass: HomeAssistant,
+    mock_web_client: AsyncMock,
+    web_entry: MockConfigEntry,
+    hass_admin_user: MockUser,
+) -> None:
+    await _setup(hass, web_entry)
+    (subentry_id,) = web_entry.subentries
+    device = dr.async_get(hass).async_get_device_by_identifier(
+        (DOMAIN, subentry_id), config_entry_id=web_entry.entry_id
+    )
+    assert device is not None
+    assert await hass.config_entries.async_unload(web_entry.entry_id)
+    await hass.async_block_till_done()
+
+    with pytest.raises(ServiceValidationError) as err:
+        await hass.services.async_call(
+            DOMAIN,
+            "reply",
+            {
+                "device_id": device.id,
+                "activity_id": 81000001,
+                "response": "attending",
+                "confirm": True,
+            },
+            blocking=True,
+            context=Context(user_id=hass_admin_user.id),
+        )
+    assert err.value.translation_key == "team_not_found"
+
+
+async def test_site_changed_issue_is_removed_on_unload(
+    hass: HomeAssistant, mock_web_client: AsyncMock, web_entry: MockConfigEntry
+) -> None:
+    await _setup(hass, web_entry)
+    (coordinator,) = web_entry.runtime_data.values()
+    coordinator._open_site_issue()
+    issues = ir.async_get(hass)
+    assert issues.async_get_issue(DOMAIN, coordinator._site_issue_id)
+
+    assert await hass.config_entries.async_unload(web_entry.entry_id)
+    await hass.async_block_till_done()
+    assert issues.async_get_issue(DOMAIN, coordinator._site_issue_id) is None
 
 
 async def test_removed_team_deletes_its_saved_pages(

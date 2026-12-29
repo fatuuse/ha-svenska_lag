@@ -220,6 +220,60 @@ def test_page_without_menu_returns_none():
     assert wc._parse_club_nav_teams("<html><body>no menu</body></html>") is None
 
 
+LOGIN_PAGE = "<html><body><form>Logga in</form></body></html>"
+SIGNED_IN_SMS_PAGE = FAKE_SMS_PAGE.replace("<body>", "<body><a>Logga ut</a>")
+
+
+class _SessionClient(wc.SvenskalagWebClient):
+    """The SMS page, or the login page while the session has expired."""
+
+    def __init__(self, *, expired: bool, expired_answer: str = "login") -> None:
+        super().__init__(None, "www.exempelklubb.se", "exempelklubb-p15", "u", "p")  # type: ignore[arg-type]
+        self._logged_in = True
+        self.expired = expired
+        self.expired_answer = expired_answer
+        self.logins = 0
+        self.fetches = 0
+
+    async def async_login(self):
+        self.logins += 1
+        self.expired = False
+        self._logged_in = True
+
+    async def _fetch(self, url, post_data=None):
+        self.fetches += 1
+        if not self.expired:
+            return url, SIGNED_IN_SMS_PAGE
+        if self.expired_answer == "no_access":
+            raise wc.NoAccess("Ingen behörighet")
+        return "https://www.exempelklubb.se/logga-in", LOGIN_PAGE
+
+
+def _roster(client):
+    import asyncio
+
+    return asyncio.run(client._async_fetch_sms_roster(222))
+
+
+def test_sms_roster_with_live_session_needs_no_login():
+    client = _SessionClient(expired=False)
+    assert _roster(client) is not None
+    assert (client.logins, client.fetches) == (0, 1)
+
+
+def test_sms_roster_logs_in_again_when_the_session_expired():
+    client = _SessionClient(expired=True)
+    roster = _roster(client)
+    assert roster is not None and len(roster["players"]) == 2
+    assert (client.logins, client.fetches) == (1, 2)
+
+
+def test_sms_roster_logs_in_again_after_no_access_from_an_expired_session():
+    client = _SessionClient(expired=True, expired_answer="no_access")
+    assert _roster(client) is not None
+    assert client.logins == 1
+
+
 if __name__ == "__main__":
     failures = 0
     tests = [

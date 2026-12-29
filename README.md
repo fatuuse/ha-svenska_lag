@@ -1,5 +1,12 @@
 # Svenskalag för Home Assistant
 
+[![Home Assistant](https://img.shields.io/badge/Home%20Assistant-2025.10+-blue?logo=home-assistant)](https://www.home-assistant.io/)
+[![Release](https://img.shields.io/github/v/release/fatuuse/ha-svenska_lag)](https://github.com/fatuuse/ha-svenska_lag/releases)
+[![HACS](https://img.shields.io/badge/HACS-Custom-orange.svg)](https://hacs.xyz)
+[![Tester och kontroller](https://img.shields.io/github/check-runs/fatuuse/ha-svenska_lag/main?label=tester)](https://github.com/fatuuse/ha-svenska_lag/actions)
+[![Installationer](https://img.shields.io/badge/dynamic/json?label=installationer&query=%24.svenskalag.total&url=https%3A%2F%2Fanalytics.home-assistant.io%2Fcustom_integrations.json)](https://analytics.home-assistant.io/custom_integrations.json)
+[![Svenskalag API](https://img.shields.io/website?url=https%3A%2F%2Fapi.svenskalag.se&label=Svenskalag%20API&up_message=uppe&down_message=nere)](https://api.svenskalag.se)
+
 Hämtar lagens kommande aktiviteter (träningar, matcher, möten m.m.) från Svenskalag och visar dem i Home Assistant, via personnyckelns API eller med användarnamn och lösenord. Aktiviteter, kalender och sensorer läses bara. Tjänsterna för att skicka SMS och svara på kallelser skickar något till föreningen och kräver inloggning med användarnamn och lösenord (se *Vem får köra tjänsterna*).
 
 ## Entiteter
@@ -32,8 +39,11 @@ Träningssensorerna räknar bara aktiviteter av typen Träningar, plus aktivitet
 ## Installation
 
 ### Via HACS (eget repo)
+[![Lägg till i HACS](https://my.home-assistant.io/badges/hacs_repository.svg)](https://my.home-assistant.io/redirect/hacs_repository/?owner=fatuuse&repository=ha-svenska_lag&category=integration)
+
+Eller för hand:
 1. I HACS: Integrationer → menyn uppe till höger → Anpassade arkiv.
-2. Lägg till din repo-URL, kategori *Integration*.
+2. Lägg till `https://github.com/fatuuse/ha-svenska_lag`, kategori *Integration*.
 3. Installera *Svenskalag* och starta om Home Assistant.
 
 ### Manuellt
