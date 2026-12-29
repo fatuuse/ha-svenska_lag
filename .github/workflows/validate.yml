@@ -6,8 +6,9 @@ on:
     branches: [main]
   pull_request:
   schedule:
-    # Catches drift in hassfest/HACS requirements even without a push here.
-    - cron: "0 3 * * *"
+    # Hassfest once a month, to catch breaks from new Home Assistant releases
+    # even without a push here.
+    - cron: "41 4 2 * *"
 
 jobs:
   hassfest:
@@ -17,6 +18,8 @@ jobs:
       - uses: home-assistant/actions/hassfest@master
 
   hacs:
+    # Not on the monthly schedule; HACS is checked on push and pull requests.
+    if: github.event_name != 'schedule'
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v6

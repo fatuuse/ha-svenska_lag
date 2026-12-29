@@ -92,3 +92,16 @@ jobs:
           tag_name: ${{ env.RELEASE_TAG }}
           generate_release_notes: true
           files: ${{ steps.component_info.outputs.comp_dir }}/${{ steps.component_info.outputs.zip_name }}
+
+      # Replace the generated notes with the version's section of CHANGELOG.md.
+      # Without a CHANGELOG.md or a section for this version, the generated
+      # notes stay as they are.
+      - name: Release notes from CHANGELOG
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          if python3 scripts/release_notes.py "$RELEASE_TAG" CHANGELOG.md > release-notes.md; then
+            gh release edit "$RELEASE_TAG" --notes-file release-notes.md
+          else
+            echo "::notice::No CHANGELOG section for $RELEASE_TAG; keeping the generated notes."
+          fi
