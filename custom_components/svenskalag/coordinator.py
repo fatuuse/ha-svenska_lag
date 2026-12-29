@@ -66,6 +66,8 @@ class SvenskalagData:
     upcoming_count: int = 0
     needs_reply: list[Activity] = field(default_factory=list)
     missing_invites: list[Activity] = field(default_factory=list)
+    # False when the login can't see invitations (not a team admin).
+    invites_visible: bool = True
     membership_period_name: str | None = None
     membership_period_end: datetime | None = None
     card_valid_until: datetime | None = None
@@ -334,6 +336,11 @@ class SvenskalagCoordinator(DataUpdateCoordinator[SvenskalagData]):
         else:
             api.defer_far_pages = True
 
+    async def async_shutdown(self) -> None:
+        """Stop, and take down this team's Repairs issue (unload or removal)."""
+        await super().async_shutdown()
+        self._close_site_issue()
+
     async def async_remove_saved_pages(self) -> None:
         """Delete this team's saved pages and cookies; the team was removed.
 
@@ -514,11 +521,14 @@ class SvenskalagCoordinator(DataUpdateCoordinator[SvenskalagData]):
             (a["team_id"] for a in activities if a["team_id"] is not None), None
         )
 
+        invites_visible = raw.get("invitesVisible", True) is not False
         invite_window = now + timedelta(days=missing_invite_days)
         missing_invites = [
             a
             for a in upcoming
-            if a["invited_at"] is None and a["start"] <= invite_window
+            if invites_visible
+            and a["invited_at"] is None
+            and a["start"] <= invite_window
         ]
 
         return SvenskalagData(
@@ -544,5 +554,6 @@ class SvenskalagCoordinator(DataUpdateCoordinator[SvenskalagData]):
             upcoming_count=len(upcoming),
             needs_reply=needs_reply,
             missing_invites=missing_invites,
+            invites_visible=invites_visible,
             admin=raw.get("admin"),
         )

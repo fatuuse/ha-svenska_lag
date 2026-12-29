@@ -5,6 +5,7 @@ from __future__ import annotations
 import logging
 
 import voluptuous as vol
+from homeassistant.config_entries import ConfigEntryState
 from homeassistant.core import HomeAssistant, ServiceCall
 from homeassistant.exceptions import HomeAssistantError, ServiceValidationError
 from homeassistant.helpers import config_validation as cv
@@ -60,9 +61,14 @@ def _find_coordinator(
         return None
     for entry_id in device.config_entries:
         entry = hass.config_entries.async_get_entry(entry_id)
-        if entry is None or entry.domain != DOMAIN:
+        # runtime_data is unset after a failed setup and stale after unload.
+        if (
+            entry is None
+            or entry.domain != DOMAIN
+            or entry.state is not ConfigEntryState.LOADED
+        ):
             continue
-        for coordinator in (entry.runtime_data or {}).values():
+        for coordinator in entry.runtime_data.values():
             if (DOMAIN, coordinator.stats_key) in device.identifiers:
                 return coordinator
     return None

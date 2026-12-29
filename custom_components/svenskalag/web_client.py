@@ -30,7 +30,11 @@ from urllib.parse import urljoin
 import aiohttp
 from homeassistant.util import dt as dt_util
 
-from .admin_page import parse_admin_page, parse_invitations_by_person
+from .admin_page import (
+    page_is_authenticated,
+    parse_admin_page,
+    parse_invitations_by_person,
+)
 from .api import (
     SiteChangedError,
     SvenskalagAuthError,
@@ -606,11 +610,32 @@ class SvenskalagWebClient(WebAuth):
         if not isinstance(result, dict) or not result.get("success"):
             raise SvenskalagError(f"SMS-sändning misslyckades: {result}")
 
+    async def _async_fetch_signed_in(self, url: str) -> str:
+        """A page that needs the login, logging in again if the session expired.
+
+        The site's session ends long before the next scheduled update, so a
+        service call usually finds it expired. A page then comes back as the
+        login page (or, for an admin page, as "no access"); log in once and
+        fetch it again. A second refusal is real and is raised.
+        """
+        if not self._logged_in:
+            await self.async_login()
+        try:
+            final_url, html = await self._fetch(url)
+        except NoAccess:
+            final_url, html = "", ""
+        # Admin pages may lack the "Logga ut" link; their script also says it.
+        if self._is_authenticated(final_url, html) or page_is_authenticated(html):
+            return html
+        await self.async_login()
+        _, html = await self._fetch(url)
+        return html
+
     async def _async_fetch_sms_roster(
         self, team_id: int
     ) -> dict[str, list[dict[str, Any]]] | None:
         """Fetch the "Nytt SMS" page and parse this team's recipients from it."""
-        _, html = await self._fetch(self._url("sms/skicka"))
+        html = await self._async_fetch_signed_in(self._url("sms/skicka"))
         return _parse_sms_roster(html, team_id)
 
     async def async_send_sms(
@@ -1310,4 +1335,7 @@ class SvenskalagWebClient(WebAuth):
             "activities": activities,
             "admin": admin,
             "profile": self.team_profile,
+            # Without invite access (not an admin on the team) no activity has
+            # an invitation date, which must not read as "no invitation sent".
+            "invitesVisible": "invites" not in self._denied,
         }

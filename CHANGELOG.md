@@ -4,6 +4,22 @@ Versionsrubrikerna används av `release.yml` som anteckningar för respektive Gi
 
 ## [Unreleased]
 
+## [0.3.11] - 2026-12-29
+
+### Rättat
+- Tjänsterna `send_sms` och `reply` gav ett internt fel (AttributeError) för ett lag vars inloggning inte startat eller var avladdad; nu ges *laget hittades inte*.
+- Diagnostik gick inte att hämta för en inloggning som inte startat.
+- Ärendet om oläsbara sidor under *Reparationer* tas bort när inloggningen laddas ur eller tas bort.
+- *Kallelse saknas* slog på för alla kommande aktiviteter på lag där kontot inte är administratör (kallelserna syns inte där). Sensorn visar nu okänt för sådana lag.
+- Tjänsten `send_sms` misslyckades med *Kunde inte läsa medlemslistan* när sajtens session hade gått ut sedan senaste uppdateringen (det vanliga fallet). Nu loggar den in igen först.
+- Ett trasigt JSON-svar från personnyckelns API gav ett oväntat fel med stackspår; nu ett vanligt uppdateringsfel.
+
+## [0.3.10] - 2026-12-28
+
+### Övrigt
+- README har märken för Home Assistant-version, release, HACS, tester, installationer och Svenskalags API, och en knapp för att lägga till repot i HACS.
+- Ruff, formatkontroll och mypy körs i samma jobb som enhetstesterna; `quality.yml` är borttagen.
+
 ## [0.3.9] - 2026-12-27
 
 ### Rättat

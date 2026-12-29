@@ -99,7 +99,9 @@ def _raw(activities: list[dict]) -> dict:
     return {"person": {"firstName": "Test"}, "activities": raw_activities}
 
 
-def _process(activities: list[dict], window_days: int = 14) -> co.SvenskalagData:
+def _process(
+    activities: list[dict], window_days: int = 14, **raw_extra: object
+) -> co.SvenskalagData:
     # The shared conftest stub's parse_datetime always returns None (nothing
     # else in the suite needs it to actually parse), so swap in a real ISO
     # parser for the duration of this test.
@@ -108,7 +110,9 @@ def _process(activities: list[dict], window_days: int = 14) -> co.SvenskalagData
     co.dt_util.now = lambda: NOW
     co.dt_util.parse_datetime = lambda value: datetime.fromisoformat(value)
     try:
-        return co.SvenskalagCoordinator._process(_raw(activities), window_days)
+        return co.SvenskalagCoordinator._process(
+            {**_raw(activities), **raw_extra}, window_days
+        )
     finally:
         co.dt_util.now = original_now
         co.dt_util.parse_datetime = original_parse
@@ -218,7 +222,25 @@ def test_passed_deadline_does_not_need_reply():
     assert _process([activity]).needs_reply == []
 
 
+def test_no_invite_access_flags_nothing():
+    # Not an admin on the team: no activity has an invitation date.
+    activity = _activity(start=NOW + timedelta(days=5), invited_at=None)
+    data = _process([activity], invitesVisible=False)
+    assert data.missing_invites == []
+    assert data.invites_visible is False
+
+
+def test_invite_access_is_assumed_when_not_reported():
+    # The person key client doesn't report it.
+    activity = _activity(start=NOW + timedelta(days=5), invited_at=None)
+    data = _process([activity])
+    assert data.invites_visible is True
+    assert len(data.missing_invites) == 1
+
+
 _TESTS = [
+    test_no_invite_access_flags_nothing,
+    test_invite_access_is_assumed_when_not_reported,
     test_family_member_without_answer_needs_reply,
     test_passed_deadline_does_not_need_reply,
     test_activity_without_invite_within_window_is_flagged,

@@ -23,6 +23,11 @@ _INVITE_SUBMENU_RE = re.compile(
 _INVITE_COUNT_RE = re.compile(r">\s*([^<]*?)\s*\((\d+)\)\s*</a>")
 
 
+def page_is_authenticated(page: str) -> bool:
+    """Whether the page's own script says the visitor is signed in."""
+    return _AUTHENTICATED_RE.search(page) is not None
+
+
 def parse_admin_page(page: str) -> dict[str, Any] | None:
     """Return the SMS balance, or None if the page is not an authenticated admin page.
 

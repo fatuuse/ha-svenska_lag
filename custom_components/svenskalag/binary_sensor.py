@@ -52,7 +52,10 @@ class MissingInviteBinarySensor(SvenskalagEntity, BinarySensorEntity):
     """
 
     @property
-    def is_on(self) -> bool:
+    def is_on(self) -> bool | None:
+        # Unknown, not off, when the login can't see invitations at all.
+        if not self.coordinator.data.invites_visible:
+            return None
         return len(self.coordinator.data.missing_invites) > 0
 
     @property

@@ -10,6 +10,7 @@ import asyncio
 import pathlib
 import sys
 import types
+from typing import Self
 
 ROOT = pathlib.Path(__file__).resolve().parents[1]
 PKG_DIR = ROOT / "custom_components" / "svenskalag"
@@ -122,6 +123,65 @@ def test_site_changed_is_a_svenskalag_error() -> None:
     assert not issubclass(api.SiteChangedError, api.SvenskalagTransientError)
 
 
+class _Response:
+    def __init__(self, payload: object) -> None:
+        self.status = 200
+        self._payload = payload
+
+    async def __aenter__(self) -> Self:
+        return self
+
+    async def __aexit__(self, *exc: object) -> None:
+        return None
+
+    def raise_for_status(self) -> None:
+        return None
+
+    async def json(self) -> object:
+        if isinstance(self._payload, Exception):
+            raise self._payload
+        return self._payload
+
+
+class _Session:
+    def __init__(self, payload: object) -> None:
+        self.payload = payload
+        self.calls = 0
+
+    def get(self, *args: object, **kwargs: object) -> _Response:
+        self.calls += 1
+        return _Response(self.payload)
+
+
+def _person_key_get(payload: object) -> tuple[Exception | None, int]:
+    session = _Session(payload)
+    client = api.SvenskalagApi(session, "slc_test")  # type: ignore[arg-type]
+    try:
+        asyncio.run(client.async_get_membership_periods())
+    except api.SvenskalagError as err:
+        return err, session.calls
+    return None, session.calls
+
+
+def test_person_key_broken_json_is_a_svenskalag_error_without_retry() -> None:
+    err, calls = _person_key_get(ValueError("bad json"))
+    assert isinstance(err, api.SvenskalagError)
+    assert not isinstance(err, api.SvenskalagTransientError)
+    assert calls == 1
+
+
+def test_person_key_non_object_answer_is_rejected() -> None:
+    err, _ = _person_key_get(["not", "an", "object"])
+    assert isinstance(err, api.SvenskalagError)
+
+
+def test_person_key_object_answer_is_returned() -> None:
+    session = _Session({"membershipPeriods": []})
+    client = api.SvenskalagApi(session, "slc_test")  # type: ignore[arg-type]
+    result = asyncio.run(client.async_get_membership_periods())
+    assert result == {"membershipPeriods": []}
+
+
 def _run() -> None:
     for test in (
         test_transient_error_is_retried_once,
@@ -129,6 +189,9 @@ def _run() -> None:
         test_other_errors_are_not_retried,
         test_site_issue_is_opened_once_and_closed_once,
         test_site_changed_is_a_svenskalag_error,
+        test_person_key_broken_json_is_a_svenskalag_error_without_retry,
+        test_person_key_non_object_answer_is_rejected,
+        test_person_key_object_answer_is_returned,
     ):
         test()
         print(f"PASS {test.__name__}")

@@ -309,6 +309,9 @@ def _install_shared_stubs() -> None:
     if "aiohttp" not in sys.modules:
         aiohttp = types.ModuleType("aiohttp")
         aiohttp.ClientError = type("ClientError", (Exception,), {})
+        aiohttp.ClientResponseError = type(
+            "ClientResponseError", (aiohttp.ClientError,), {}
+        )
         aiohttp.ClientSession = object
         aiohttp.ClientTimeout = lambda **k: None
         aiohttp.CookieJar = object

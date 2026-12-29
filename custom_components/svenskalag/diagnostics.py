@@ -80,5 +80,8 @@ async def async_get_config_entry_diagnostics(
                 sub.data.get("team_slug") for sub in entry.subentries.values()
             ],
         },
-        "teams": [_team_diagnostics(c) for c in entry.runtime_data.values()],
+        # runtime_data is unset when setup failed; diagnostics help most then.
+        "teams": [
+            _team_diagnostics(c) for c in getattr(entry, "runtime_data", {}).values()
+        ],
     }

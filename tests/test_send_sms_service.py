@@ -30,6 +30,11 @@ def _install_ha_stubs():
 
     config_entries.ConfigEntry = ConfigEntry
 
+    class ConfigEntryState:
+        LOADED = "loaded"
+
+    config_entries.ConfigEntryState = ConfigEntryState
+
     const = types.ModuleType("homeassistant.const")
 
     class Platform:
