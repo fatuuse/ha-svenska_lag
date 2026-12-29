@@ -311,7 +311,9 @@ async def test_service_for_unloaded_team_says_team_not_found(
 ) -> None:
     await _setup(hass, web_entry)
     (subentry_id,) = web_entry.subentries
-    device = dr.async_get(hass).async_get_device_by_identifier((DOMAIN, subentry_id))
+    device = dr.async_get(hass).async_get_device_by_identifier(
+        (DOMAIN, subentry_id), config_entry_id=web_entry.entry_id
+    )
     assert device is not None
     assert await hass.config_entries.async_unload(web_entry.entry_id)
     await hass.async_block_till_done()
