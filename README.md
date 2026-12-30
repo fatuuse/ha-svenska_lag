@@ -5,7 +5,7 @@
 [![HACS](https://img.shields.io/badge/HACS-Custom-orange.svg)](https://hacs.xyz)
 [![Tester och kontroller](https://img.shields.io/github/check-runs/fatuuse/ha-svenska_lag/main?label=tester)](https://github.com/fatuuse/ha-svenska_lag/actions)
 [![Installationer](https://img.shields.io/badge/dynamic/json?label=installationer&query=%24.svenskalag.total&url=https%3A%2F%2Fanalytics.home-assistant.io%2Fcustom_integrations.json)](https://analytics.home-assistant.io/custom_integrations.json)
-[![Svenskalag Drift](https://img.shields.io/website?url=https%3A%2F%2Fwww.svenskalag.se/blogg/driftinformation/1030183&label=Svenskalag%20drift&up_message=uppe&down_message=nere)]([https://api.svenskalag.se](https://www.svenskalag.se/blogg/driftinformation/1030183))
+[![Svenskalag Drift](https://img.shields.io/website?url=https%3A%2F%2Fwww.svenskalag.se%2Fblogg%2Fdriftinformation%2F1030183&label=Svenskalag%20drift&up_message=uppe&down_message=nere)](https://www.svenskalag.se/blogg/driftinformation/1030183)
 
 Hämtar lagens kommande aktiviteter (träningar, matcher, möten m.m.) från Svenskalag och visar dem i Home Assistant, via personnyckelns API eller med användarnamn och lösenord. Aktiviteter, kalender och sensorer läses bara. Tjänsterna för att skicka SMS och svara på kallelser skickar något till föreningen och kräver inloggning med användarnamn och lösenord (se *Vem får köra tjänsterna*).
 
