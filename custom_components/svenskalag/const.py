@@ -92,6 +92,7 @@ class SmsRecipientType(StrEnum):
     PLAYERS = "players"
     LEADERS = "leaders"
     GUARDIANS = "guardians"
+    MEMBER = "member"
 
 
 # Repair issue ids

@@ -38,6 +38,7 @@ SEND_SMS_SCHEMA = vol.Schema(
             cv.string, vol.Length(min=1, max=MAX_SMS_LENGTH)
         ),
         vol.Required("sender_no"): cv.string,
+        vol.Optional("member_user_id"): vol.All(vol.Coerce(int), vol.Range(min=1)),
         vol.Required("confirm"): cv.boolean,
     }
 )
@@ -135,12 +136,21 @@ async def _async_handle_send_sms(hass: HomeAssistant, call: ServiceCall) -> None
         )
 
     recipient_type = SmsRecipientType(call.data["recipient_type"])
+    extra: dict[str, int] = {}
+    if recipient_type is SmsRecipientType.MEMBER:
+        member_user_id = call.data.get("member_user_id")
+        if member_user_id is None:
+            raise ServiceValidationError(
+                translation_domain=DOMAIN, translation_key="sms_member_required"
+            )
+        extra["member_user_id"] = member_user_id
     try:
         await coordinator.api.async_send_sms(
             recipient_type,
             call.data["message"],
             team_id=coordinator.data.team_id,
             sender_no=call.data["sender_no"],
+            **extra,
         )
     except SvenskalagError as err:
         raise HomeAssistantError(

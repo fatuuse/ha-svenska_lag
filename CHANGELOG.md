@@ -4,6 +4,16 @@ Versionsrubrikerna används av `release.yml` som anteckningar för respektive Gi
 
 ## [Unreleased]
 
+## [0.3.12] - 2026-12-31
+
+### Tillagt
+- SMS kan skickas till en enskild medlem (`recipient_type: member` med `member_user_id`).
+  Medlemmen måste finnas i lagets SMS-lista, annars skickas inget.
+
+### Rättat
+- Tjänsterna `send_sms` och `reply` registrerades med lambda, så Home Assistant
+  körde aldrig handlern. Nu registreras en wrapper som awaitas.
+
 ## [0.3.11] - 2026-12-29
 
 ### Rättat

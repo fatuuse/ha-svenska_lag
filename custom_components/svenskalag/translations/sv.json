@@ -232,7 +232,8 @@
       "options": {
         "players": "Deltagare",
         "leaders": "Ledare",
-        "guardians": "Målsmän"
+        "guardians": "Målsmän",
+        "member": "Enskild medlem"
       }
     },
     "reply_response": {
@@ -307,6 +308,9 @@
     },
     "reply_failed": {
       "message": "Kunde inte spara svaret: {error}"
+    },
+    "sms_member_required": {
+      "message": "Välj vilken medlem SMS:et ska gå till."
     }
   }
 }

@@ -232,7 +232,8 @@
       "options": {
         "players": "Players",
         "leaders": "Leaders",
-        "guardians": "Guardians"
+        "guardians": "Guardians",
+        "member": "Member"
       }
     },
     "reply_response": {
@@ -307,6 +308,9 @@
     },
     "reply_failed": {
       "message": "Could not save the answer: {error}"
+    },
+    "sms_member_required": {
+      "message": "Choose which member the SMS should go to."
     }
   }
 }
