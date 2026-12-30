@@ -13,7 +13,15 @@ send_sms:
             - players
             - leaders
             - guardians
+            - member
           translation_key: sms_recipient_type
+    member_user_id:
+      required: false
+      example: 81000001
+      selector:
+        number:
+          min: 1
+          mode: box
     message:
       required: true
       example: "Glöm inte träningen imorgon kl 18:00!"

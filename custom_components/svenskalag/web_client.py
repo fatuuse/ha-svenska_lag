@@ -645,8 +645,9 @@ class SvenskalagWebClient(WebAuth):
         *,
         team_id: int,
         sender_no: str,
+        member_user_id: int | None = None,
     ) -> None:
-        """Send an SMS to one recipient group (players, leaders or guardians).
+        """Send an SMS to one recipient group, or to one member.
 
         team_id is the team's numeric site id (not the slug) — the same
         value already read per activity as "team_id" during calendar
@@ -686,6 +687,15 @@ class SvenskalagWebClient(WebAuth):
                 str(player["user_id"]): player["guardian_ids"]
                 for player in players_with_guardians
             }
+        elif recipient_type is SmsRecipientType.MEMBER:
+            if member_user_id is None:
+                raise SvenskalagError("Ange vilken medlem SMS:et ska gå till.")
+            known_ids = {player["user_id"] for player in roster["players"]} | {
+                leader["user_id"] for leader in roster["leaders"]
+            }
+            if member_user_id not in known_ids:
+                raise SvenskalagError("Medlemmen finns inte i SMS-listan för laget.")
+            user_ids = [member_user_id]
         else:
             raise SvenskalagError(f"Okänd mottagartyp: {recipient_type}")
 
